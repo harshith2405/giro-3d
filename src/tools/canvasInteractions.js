@@ -13,6 +13,7 @@ import { updateProfileHoverSvg, updateProfilePinnedSvg, updateElevationProfile }
 import { updateVolumeSvg, calculateVolumeMetrics } from "./volume.js";
 import { updateRoiPolySvg, calculateRoiPolyMetrics, applyRoiPolyClipping } from "./roi.js";
 import { updateMultiOverlaySvg } from "./multiOverlay.js";
+import { updateIbmZonesSvg } from "./zoneDetection.js";
 import { renderElevations } from "./elevationsGrid.js";
 import { setHeatmapMode } from "./slopeHeatmap.js";
 import { regenerateContours } from "./contours.js";
@@ -166,6 +167,7 @@ export function initCanvasInteractions() {
     state.controls.addEventListener("change", updateVolumeSvg);
     state.controls.addEventListener("change", updateRoiPolySvg);
     state.controls.addEventListener("change", updateMultiOverlaySvg);
+    state.controls.addEventListener("change", updateIbmZonesSvg);
     state.controls.addEventListener("change", updatePointSvg);
     state.controls.addEventListener("change", () => {
       if (state.isGridOverlayActive) renderElevations();

@@ -5,6 +5,7 @@ import { state } from "../core/state.js";
 import { showCustomAlert, showCustomConfirm, showCustomPrompt } from "./dialogs.js";
 import { getReportsFolder } from "./roleGating.js";
 import { API_BASE, deleteFile } from "../services/api.js";
+import { exportZoneToKml, exportZoneToPdf, flyToIbmZone, renameIbmZone, updateIbmZonesSvg } from "../tools/zoneDetection.js";
 
 let isInlineTitleEditing = false;
 let originalInlineTitleName = "";
@@ -220,6 +221,7 @@ export function showUnifiedInfoPanel(toolType, headerText, data, isSavedView = f
   const infoViewGrid = document.getElementById("infoViewGrid");
   const infoViewHeatmap = document.getElementById("infoViewHeatmap");
   const infoViewContour = document.getElementById("infoViewContour");
+  const infoViewIbmZone = document.getElementById("infoViewIbmZone");
 
   if (unifiedInfoTitle) {
     unifiedInfoTitle.textContent = headerText || "INFORMATION PANEL";
@@ -242,7 +244,7 @@ export function showUnifiedInfoPanel(toolType, headerText, data, isSavedView = f
   }
 
   // Hide all viewports first
-  [infoViewProfile, infoViewVolume, infoViewBoxRoi, infoViewPolyRoi, infoViewPoint, infoViewGrid, infoViewHeatmap, infoViewContour].forEach(el => el?.classList.add("hidden"));
+  [infoViewProfile, infoViewVolume, infoViewBoxRoi, infoViewPolyRoi, infoViewPoint, infoViewGrid, infoViewHeatmap, infoViewContour, infoViewIbmZone].forEach(el => el?.classList.add("hidden"));
 
   // Toggle visibility of Save buttons inside viewports
   document.querySelectorAll(".info-save-btn").forEach(btn => {
@@ -305,6 +307,49 @@ export function showUnifiedInfoPanel(toolType, headerText, data, isSavedView = f
     }
   }
   if (toolType === "CONTOUR" && infoViewContour) infoViewContour.classList.remove("hidden");
+
+  if (toolType === "IBM_ZONE" && infoViewIbmZone) {
+    infoViewIbmZone.classList.remove("hidden");
+    const titleEl = document.getElementById("ibmZoneInfoTitle");
+    const typeBadge = document.getElementById("ibmZoneInfoTypeBadge");
+    const currSurveyEl = document.getElementById("ibmZoneInfoCurrentSurvey");
+    const pastSurveyEl = document.getElementById("ibmZoneInfoPastSurvey");
+    const volEl = document.getElementById("ibmZoneInfoVolume");
+    const areaEl = document.getElementById("ibmZoneInfoArea");
+    const maxReliefEl = document.getElementById("ibmZoneInfoMaxRelief");
+    const meanReliefEl = document.getElementById("ibmZoneInfoMeanRelief");
+
+    if (data) {
+      const isCut = data.type === "cut";
+      if (titleEl) titleEl.textContent = data.title || "Detected Zone";
+      if (typeBadge) {
+        typeBadge.textContent = isCut ? "CUT (STOCKPILE / DUMP)" : "FILL (PIT VOID / BENCH)";
+        typeBadge.style.background = isCut ? "#7c3aed" : "#dc2626";
+      }
+      if (currSurveyEl) currSurveyEl.textContent = data.currentSurvey || state.activeProject?.displayName || "October 2026";
+      if (pastSurveyEl) pastSurveyEl.textContent = data.pastSurvey || "Previous Survey";
+      if (volEl) {
+        const sign = isCut ? "+" : "-";
+        volEl.textContent = `${sign}${Number(data.volume).toLocaleString("en-US", { maximumFractionDigits: 0 })} m³`;
+        volEl.style.color = isCut ? "#7c3aed" : "#dc2626";
+      }
+      if (areaEl) areaEl.textContent = `${Number(data.area).toLocaleString("en-US", { maximumFractionDigits: 0 })} m²`;
+      if (maxReliefEl) maxReliefEl.textContent = `${isCut ? '+' : '-'}${data.maxRelief.toFixed(2)} m`;
+      if (meanReliefEl) meanReliefEl.textContent = `${isCut ? '+' : '-'}${data.meanRelief.toFixed(2)} m`;
+
+      const renameBox = document.getElementById("ibmZoneInlineRenameBox");
+      if (renameBox) renameBox.classList.add("hidden");
+      const isoBtn = document.getElementById("btnIsolateIbmZone");
+      const isoTxt = document.getElementById("btnIsolateIbmZoneText");
+      if (isoBtn && isoTxt) {
+        const active = Boolean(state.ibmZoneIsolateSelected);
+        isoTxt.textContent = active ? "Isolated" : "Isolate";
+        isoBtn.style.background = active ? "#7c3aed" : "white";
+        isoBtn.style.color = active ? "white" : "#475569";
+        isoBtn.style.borderColor = active ? "#7c3aed" : "#cbd5e1";
+      }
+    }
+  }
 
   if (unifiedInfoPanel) unifiedInfoPanel.classList.remove("hidden");
 }
@@ -538,6 +583,64 @@ export function initInfoPanelUI() {
   document.getElementById("btnSaveFromInfoBoxRoi")?.addEventListener("click", openUniversalSaveModal);
   document.getElementById("btnSaveFromInfoPolyRoi")?.addEventListener("click", openUniversalSaveModal);
   document.getElementById("btnSaveFromInfoPoint")?.addEventListener("click", openUniversalSaveModal);
+
+  // IBM Zone Actions: Fly To, Isolate, Inline Rename, Download PDF & Download KML
+  document.getElementById("btnFlyToIbmZone")?.addEventListener("click", () => {
+    if (state.activeInfoTool === "IBM_ZONE" && state.activeToolSaveData) {
+      flyToIbmZone(state.activeToolSaveData);
+    }
+  });
+
+  document.getElementById("btnIsolateIbmZone")?.addEventListener("click", () => {
+    state.ibmZoneIsolateSelected = !state.ibmZoneIsolateSelected;
+    const active = state.ibmZoneIsolateSelected;
+    const isoBtn = document.getElementById("btnIsolateIbmZone");
+    const isoTxt = document.getElementById("btnIsolateIbmZoneText");
+    if (isoBtn && isoTxt) {
+      isoTxt.textContent = active ? "Isolated" : "Isolate";
+      isoBtn.style.background = active ? "#7c3aed" : "white";
+      isoBtn.style.color = active ? "white" : "#475569";
+      isoBtn.style.borderColor = active ? "#7c3aed" : "#cbd5e1";
+    }
+    updateIbmZonesSvg();
+  });
+
+  const ibmRenameBox = document.getElementById("ibmZoneInlineRenameBox");
+  const ibmRenameInput = document.getElementById("ibmZoneInlineRenameInput");
+  document.getElementById("btnRenameIbmZone")?.addEventListener("click", () => {
+    if (!state.activeToolSaveData || !ibmRenameBox || !ibmRenameInput) return;
+    ibmRenameInput.value = state.activeToolSaveData.title || "";
+    ibmRenameBox.classList.remove("hidden");
+    ibmRenameInput.focus();
+    ibmRenameInput.select();
+  });
+  document.getElementById("btnCancelIbmZoneRename")?.addEventListener("click", () => {
+    ibmRenameBox?.classList.add("hidden");
+  });
+  const saveIbmRename = () => {
+    if (state.activeInfoTool === "IBM_ZONE" && state.activeToolSaveData && ibmRenameInput) {
+      const val = ibmRenameInput.value.trim();
+      if (val) renameIbmZone(state.activeToolSaveData.id, val);
+    }
+    ibmRenameBox?.classList.add("hidden");
+  };
+  document.getElementById("btnSaveIbmZoneRename")?.addEventListener("click", saveIbmRename);
+  ibmRenameInput?.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") saveIbmRename();
+    if (e.key === "Escape") ibmRenameBox?.classList.add("hidden");
+  });
+
+  document.getElementById("btnDownloadZonePdf")?.addEventListener("click", () => {
+    if (state.activeInfoTool === "IBM_ZONE" && state.activeToolSaveData) {
+      exportZoneToPdf(state.activeToolSaveData);
+    }
+  });
+
+  document.getElementById("btnDownloadZoneKml")?.addEventListener("click", () => {
+    if (state.activeInfoTool === "IBM_ZONE" && state.activeToolSaveData) {
+      exportZoneToKml(state.activeToolSaveData);
+    }
+  });
 
   btnCloseSaveModal?.addEventListener("click", closeUniversalSaveModal);
   btnCancelSaveModal?.addEventListener("click", closeUniversalSaveModal);

@@ -182,6 +182,40 @@
     <g id="volumeVerticesOverlay"></g>
   </svg>
 
+  <!-- IBM Cut & Fill Zones Vector Polygons SVG Overlay -->
+  <style>
+    @keyframes ibmZonePulse {
+      0%, 100% { stroke-opacity: 1; }
+      50% { stroke-opacity: 0.45; }
+    }
+    .ibm-zone-selected-pulse {
+      animation: ibmZonePulse 1.6s ease-in-out infinite;
+    }
+    .ibm-zone-card:hover .ibm-zone-card-actions {
+      opacity: 1 !important;
+    }
+  </style>
+  <svg id="ibmZonesSvg" style="position:absolute; top:0; left:0; width:100%; height:100%; pointer-events:none; z-index: 11; display:none;">
+  </svg>
+
+  <!-- Floating Glassmorphic Hover Tooltip for IBM Cut & Fill Zones -->
+  <div id="ibmZoneHoverTooltip" class="hidden" style="
+    position: fixed;
+    z-index: 10030;
+    pointer-events: none;
+    background: rgba(15, 23, 42, 0.92);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    border: 1px solid rgba(168, 85, 247, 0.45);
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.38);
+    color: #f8fafc;
+    padding: 8px 11px;
+    border-radius: 10px;
+    font-size: 11px;
+    min-width: 175px;
+    transition: opacity 0.12s ease;
+  "></div>
+
 
 
   <!-- Multi-Selection Overlay SVG (Polygons, Lines & Floating 3D Name Badges) -->
@@ -654,6 +688,87 @@
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"></path><polyline points="17 21 17 13 7 13 7 21"></polyline><polyline points="7 3 7 8 15 8"></polyline></svg>
         Save Point Pin
       </button>
+    </div>
+
+    <!-- Viewport 6: Auto-Detected Cut / Fill Zone Inspection Panel -->
+    <div id="infoViewIbmZone" class="info-viewport hidden" style="display: flex; flex-direction: column; gap: 10px; font-size: 12px; padding: 2px 0;">
+      <!-- Zone Title, Inline Rename & Category Badge -->
+      <div style="display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; background: rgba(94, 25, 234, 0.06); border-radius: 8px; border: 1.5px solid rgba(94, 25, 234, 0.2);">
+        <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 6px;">
+          <div style="flex: 1; min-width: 0;">
+            <span style="font-size: 10px; font-weight: 700; color: #64748b; text-transform: uppercase;">DETECTED ZONE</span>
+            <div style="display: flex; align-items: center; gap: 5px; margin-top: 1px;">
+              <div id="ibmZoneInfoTitle" style="font-size: 13px; font-weight: 700; color: #1e293b; overflow: hidden; text-overflow: ellipsis;">Cut Zone #01</div>
+              <button id="btnRenameIbmZone" type="button" title="Rename Zone" style="background: white; border: 1px solid #cbd5e1; border-radius: 4px; padding: 1px 5px; font-size: 10px; cursor: pointer; color: #5e19ea;">✏️</button>
+            </div>
+          </div>
+          <span id="ibmZoneInfoTypeBadge" style="font-size: 10px; font-weight: 700; padding: 3px 8px; border-radius: 6px; background: #7c3aed; color: white; white-space: nowrap;">CUT (DUMP)</span>
+        </div>
+
+        <!-- Inline Rename Box (Hidden by default) -->
+        <div id="ibmZoneInlineRenameBox" class="hidden" style="display: flex; gap: 4px; align-items: center; padding-top: 4px; border-top: 1px dashed rgba(94, 25, 234, 0.2);">
+          <input id="ibmZoneInlineRenameInput" type="text" class="input" placeholder="e.g. North Coal Stockpile A" style="flex: 1; font-size: 11.5px; padding: 4px 7px; border-radius: 5px; border: 1px solid #7c3aed;">
+          <button id="btnSaveIbmZoneRename" type="button" style="padding: 4px 8px; font-size: 10.5px; font-weight: 700; background: #7c3aed; color: white; border: none; border-radius: 5px; cursor: pointer;">Save</button>
+          <button id="btnCancelIbmZoneRename" type="button" style="padding: 4px 7px; font-size: 10.5px; font-weight: 600; background: white; color: #64748b; border: 1px solid #cbd5e1; border-radius: 5px; cursor: pointer;">✕</button>
+        </div>
+
+        <!-- Quick Map Actions: Fly To & Isolate -->
+        <div style="display: flex; gap: 5px; margin-top: 2px;">
+          <button id="btnFlyToIbmZone" type="button" style="flex: 1; padding: 5px 8px; font-size: 11px; font-weight: 700; background: white; color: #5e19ea; border: 1px solid rgba(94, 25, 234, 0.35); border-radius: 6px; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 4px;">
+            <span>🎯</span><span>Fly To Zone</span>
+          </button>
+          <button id="btnIsolateIbmZone" type="button" style="flex: 1; padding: 5px 8px; font-size: 11px; font-weight: 700; background: white; color: #475569; border: 1px solid #cbd5e1; border-radius: 6px; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 4px;">
+            <span>👁️</span><span id="btnIsolateIbmZoneText">Isolate</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Survey Comparison Box (Current Survey vs Previous Survey) -->
+      <div style="display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px;">
+        <div style="display: flex; justify-content: space-between; align-items: center; font-size: 11.5px;">
+          <span style="color: #64748b;">Current Survey:</span>
+          <strong id="ibmZoneInfoCurrentSurvey" style="color: #5e19ea;">October 2026</strong>
+        </div>
+        <div style="display: flex; justify-content: space-between; align-items: center; font-size: 11.5px; border-top: 1px dashed #e2e8f0; padding-top: 5px;">
+          <span style="color: #64748b;">Previous Survey:</span>
+          <strong id="ibmZoneInfoPastSurvey" style="color: #ea580c;">September 2026</strong>
+        </div>
+      </div>
+
+      <!-- Volumetric Metrics Grid -->
+      <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px;">
+        <div style="background: rgba(94, 25, 234, 0.05); border: 1px solid rgba(94, 25, 234, 0.15); border-radius: 8px; padding: 8px 10px; text-align: center;">
+          <span style="font-size: 10px; color: #64748b; font-weight: 600; text-transform: uppercase;">Zone Net Volume</span>
+          <div id="ibmZoneInfoVolume" style="font-size: 16px; font-weight: 800; color: #5e19ea; margin-top: 2px;">0 m³</div>
+        </div>
+        <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 8px 10px; text-align: center;">
+          <span style="font-size: 10px; color: #64748b; font-weight: 600; text-transform: uppercase;">Surface Area</span>
+          <div id="ibmZoneInfoArea" style="font-size: 14px; font-weight: 700; color: #1e293b; margin-top: 2px;">0 m²</div>
+        </div>
+      </div>
+
+      <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px;">
+        <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 7px 10px; text-align: center;">
+          <span style="font-size: 9.5px; color: #64748b; font-weight: 600;">MAX RELIEF</span>
+          <div id="ibmZoneInfoMaxRelief" style="font-size: 12.5px; font-weight: 700; color: #334155; margin-top: 1px;">0.00 m</div>
+        </div>
+        <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 7px 10px; text-align: center;">
+          <span style="font-size: 9.5px; color: #64748b; font-weight: 600;">MEAN ELEV CHANGE</span>
+          <div id="ibmZoneInfoMeanRelief" style="font-size: 12.5px; font-weight: 700; color: #334155; margin-top: 1px;">0.00 m</div>
+        </div>
+      </div>
+
+      <!-- Action Buttons: Download PDF & Download KML -->
+      <div style="display: flex; flex-direction: column; gap: 7px; margin-top: 6px;">
+        <button id="btnDownloadZonePdf" type="button" class="btn" style="width: 100%; padding: 9px; font-size: 12px; font-weight: 700; background: linear-gradient(135deg, #5e19ea, #7c3aed); color: white; border: none; border-radius: 8px; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 6px; box-shadow: 0 3px 10px rgba(94, 25, 234, 0.25);">
+          <span>📄</span>
+          <span>Download Zone Audit Report (PDF)</span>
+        </button>
+        <button id="btnDownloadZoneKml" type="button" class="btn btn-outline" style="width: 100%; padding: 8px; font-size: 12px; font-weight: 700; color: #5e19ea; border: 1.5px solid #5e19ea; border-radius: 8px; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 6px; background: white;">
+          <span>🗺️</span>
+          <span>Download Zone Boundary (KML)</span>
+        </button>
+      </div>
     </div>
 
     <!-- Viewport 9: Temporal 3D Comparison Metrics (Commented out for now)
@@ -1312,7 +1427,7 @@
             <div style="display: flex; flex-direction: column; gap: 8px;">
               <div>
                 <label style="font-size: 11px; font-weight: 600; color: #475569; display: block; margin-bottom: 4px;">Compare Against Survey:</label>
-                <select id="ibmProfilePastSurveySelect" class="input" style="width: 100%; font-size: 12px; padding: 7px 10px; border-radius: 6px; border: 1px solid #cbd5e1; background: white;">
+                <select id="ibmProfilePastSurveySelect" class="input ibm-survey-synced-select" style="width: 100%; font-size: 12px; padding: 7px 10px; border-radius: 6px; border: 1px solid #cbd5e1; background: white;">
                   <option value="">Select past survey to compare...</option>
                 </select>
               </div>
@@ -1341,7 +1456,7 @@
             <div style="display: flex; flex-direction: column; gap: 8px;">
               <div>
                 <label style="font-size: 11px; font-weight: 600; color: #475569; display: block; margin-bottom: 4px;">Base Past Survey:</label>
-                <select id="ibmHeatmapPastSurveySelect" class="input" style="width: 100%; font-size: 12px; padding: 7px 10px; border-radius: 6px; border: 1px solid #cbd5e1; background: white;">
+                <select id="ibmHeatmapPastSurveySelect" class="input ibm-survey-synced-select" style="width: 100%; font-size: 12px; padding: 7px 10px; border-radius: 6px; border: 1px solid #cbd5e1; background: white;">
                   <option value="">Select past survey...</option>
                 </select>
               </div>
@@ -1422,8 +1537,230 @@
                     <span>> +10m</span>
                   </div>
                 </div>
+
+                <!-- Mining Volumetric Audit (DoD) Card -->
+                <div id="ibmVolumetricAuditCard" class="hidden" style="margin-top: 10px; background: #ffffff; border: 1.5px solid rgba(94, 25, 234, 0.25); border-radius: 12px; padding: 12px; box-shadow: 0 4px 16px rgba(94, 25, 234, 0.08); display: flex; flex-direction: column; gap: 10px;">
+                  
+                  <!-- Card Header -->
+                  <div style="display: flex; justify-content: space-between; align-items: center;">
+                    <div style="display: flex; align-items: center; gap: 6px;">
+                      <span style="font-size: 15px;">📊</span>
+                      <span style="font-size: 12px; font-weight: 700; color: #1e293b;">Mining Volume Audit</span>
+                    </div>
+                    <span style="font-size: 9.5px; font-weight: 700; color: #5e19ea; background: rgba(94, 25, 234, 0.1); padding: 2px 6px; border-radius: 4px;">DoD Volumetric Audit</span>
+                  </div>
+
+                  <!-- Multi-Temporal Volumetric Reconciliation UI -->
+                  <div style="display: flex; flex-direction: column; gap: 6px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 8px;">
+                    <!-- Survey Summary Headers -->
+                    <div style="display: flex; justify-content: space-between; align-items: center; font-size: 11px;">
+                      <span id="ibmVolCurrSurveyLabel" style="font-weight: 700; color: #5e19ea;">Present Survey:</span>
+                      <span id="ibmVolCurrAvgElev" style="font-size: 10px; color: #64748b;">Avg: 0.00 m</span>
+                    </div>
+                    <div style="display: flex; justify-content: space-between; align-items: center; font-size: 11px; margin-top: 1px; border-bottom: 1px dashed #e2e8f0; padding-bottom: 5px;">
+                      <span id="ibmVolPastSurveyLabel" style="font-weight: 700; color: #ea580c;">Previous Survey:</span>
+                      <span id="ibmVolPastAvgElev" style="font-size: 10px; color: #64748b;">Avg: 0.00 m</span>
+                    </div>
+
+                    <!-- Core Mining Volumetric Metrics (Cut, Fill, Net) -->
+                    <div style="display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 4px; text-align: center; font-size: 10px; margin-top: 4px;">
+                      <div style="background: rgba(147, 51, 234, 0.08); border: 1px solid rgba(147, 51, 234, 0.2); padding: 5px 3px; border-radius: 6px;">
+                        <span style="color: #7c3aed; font-weight: 700; display: block; font-size: 9.5px;">Cut (Dumps & Stockpiles)</span>
+                        <strong id="ibmVolCurrCut" style="color: #6d28d9; font-size: 11px; display: block; margin-top: 2px;">0 m³</strong>
+                      </div>
+                      <div style="background: rgba(239, 68, 68, 0.08); border: 1px solid rgba(239, 68, 68, 0.2); padding: 5px 3px; border-radius: 6px;">
+                        <span style="color: #dc2626; font-weight: 700; display: block; font-size: 9.5px;">Fill (Pit Voids)</span>
+                        <strong id="ibmVolCurrFill" style="color: #b91c1c; font-size: 11px; display: block; margin-top: 2px;">0 m³</strong>
+                      </div>
+                      <div style="background: rgba(30, 41, 59, 0.06); border: 1px solid rgba(30, 41, 59, 0.15); padding: 5px 3px; border-radius: 6px;">
+                        <span style="color: #334155; font-weight: 700; display: block; font-size: 9.5px;">Net (Cut − Fill)</span>
+                        <strong id="ibmVolCurrNet" style="color: #0f172a; font-size: 11px; display: block; margin-top: 2px;">0 m³</strong>
+                      </div>
+                    </div>
+                  </div>
+
+                  <!-- Net Volumetric Evolution Callout Card -->
+                  <div id="ibmVolEvolutionBox" style="background: rgba(94, 25, 234, 0.06); border: 1.5px solid rgba(94, 25, 234, 0.25); border-radius: 8px; padding: 10px; text-align: center;">
+                    <div style="font-size: 10px; font-weight: 700; color: #475569; text-transform: uppercase;">Net Volume Change (Survey Evolution)</div>
+                    <div id="ibmVolDeltaNetVal" style="font-size: 16px; font-weight: 800; color: #5e19ea; margin: 3px 0;">0 m³</div>
+                    <div id="ibmVolEvolutionConclusion" style="font-size: 10.5px; font-weight: 700; color: #dc2626; background: rgba(239, 68, 68, 0.12); padding: 4px 8px; border-radius: 5px; display: inline-block;">
+                      ⛏️ Material Excavated (Mine Volume Decreased)
+                    </div>
+                  </div>
+
+                  <!-- Download Report Button -->
+                  <button id="btnIbmDownloadVolumePdf" type="button" style="width: 100%; padding: 10px 12px; font-size: 12px; font-weight: 700; background: linear-gradient(135deg, #5e19ea, #7c3aed); color: white; border: none; border-radius: 8px; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 7px; box-shadow: 0 3px 10px rgba(94, 25, 234, 0.25); transition: all 0.2s;">
+                    <span>📄</span>
+                    <span>Download 2-Table Volume Audit Report (PDF)</span>
+                  </button>
+
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- ============================================== -->
+          <!-- TOOL 3: Identify Mining Volumes (Vector Zones) -->
+          <!-- ============================================== -->
+          <div class="ibm-tool-box" style="background: white; border: 1.5px solid rgba(124, 58, 237, 0.28); border-radius: 12px; padding: 14px; box-shadow: 0 3px 10px rgba(124, 58, 237, 0.07);">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
+              <span style="font-size: 13px; font-weight: 700; color: #1e293b; display: flex; align-items: center; gap: 7px;">
+                <span style="color: #7c3aed; font-size: 15px;">📐</span> Identify Mining Volumes
+              </span>
+              <span style="font-size: 10.5px; font-weight: 600; padding: 2px 7px; border-radius: 5px; background: rgba(124, 58, 237, 0.12); color: #7c3aed;">Vector Zones</span>
+            </div>
+            <div style="font-size: 11px; color: #64748b; margin-bottom: 10px; line-height: 1.45;">
+              Auto-detects pit excavation benches &amp; stockpile dumps with clean vector polygon outlines directly over satellite terrain (no heatmap interference).
+            </div>
+
+            <div style="display: flex; flex-direction: column; gap: 8px;">
+              <div>
+                <label style="font-size: 11px; font-weight: 600; color: #475569; display: block; margin-bottom: 4px;">Compare Against Survey:</label>
+                <select id="ibmZonesPastSurveySelect" class="input ibm-survey-synced-select" style="width: 100%; font-size: 12px; padding: 7px 10px; border-radius: 6px; border: 1px solid #cbd5e1; background: white;">
+                  <option value="">Select past survey to compare...</option>
+                </select>
               </div>
 
+              <div style="display: flex; gap: 6px;">
+                <button id="btnIbmDetectZones" class="btn" style="flex: 1; padding: 9px 10px; font-size: 12px; font-weight: 600; background: linear-gradient(135deg, #7c3aed, #9333ea); color: white; border: none; border-radius: 7px; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 6px; box-shadow: 0 3px 8px rgba(124, 58, 237, 0.25); transition: all 0.2s;">
+                  <span>⚡</span> <span id="btnIbmDetectZonesText">Identify Volumes</span>
+                </button>
+                <button id="btnIbmClearZones" class="btn hidden" style="padding: 9px 12px; font-size: 12px; font-weight: 600; background: #f8fafc; color: #ef4444; border: 1px solid rgba(239, 68, 68, 0.3); border-radius: 7px; cursor: pointer;">
+                  Clear
+                </button>
+              </div>
+
+              <!-- Zones Loading Status Indicator -->
+              <div id="ibmZonesLoadingIndicator" class="hidden" style="display: flex; align-items: center; gap: 8px; font-size: 11.5px; color: #7c3aed; background: rgba(124, 58, 237, 0.05); padding: 8px 10px; border-radius: 6px; border: 1px solid rgba(124, 58, 237, 0.2);">
+                <div class="ibm-spinner" style="width: 14px; height: 14px; border: 2px solid rgba(124, 58, 237, 0.2); border-top-color: #7c3aed; border-radius: 50%; animation: spin 0.8s linear infinite;"></div>
+                <span id="ibmZonesLoadingText">Extracting Cut &amp; Fill polygons from DTM...</span>
+              </div>
+
+              <!-- Auto-Detected Cut & Fill Spatial Zones Container -->
+              <div id="ibmZonesContainer" class="hidden" style="margin-top: 4px; background: #f8fafc; border: 1.5px solid rgba(124, 58, 237, 0.2); border-radius: 10px; padding: 10px; display: flex; flex-direction: column; gap: 8px;">
+                <!-- Container Header -->
+                <div style="display: flex; justify-content: space-between; align-items: center; gap: 6px;">
+                  <span style="font-size: 11.5px; font-weight: 700; color: #1e293b;">Detected Mining Polygons</span>
+                  <span id="ibmZonesCountBadge" style="font-size: 9.5px; font-weight: 700; color: #7c3aed; background: rgba(124, 58, 237, 0.1); padding: 2px 7px; border-radius: 4px;">0 Zones</span>
+                </div>
+
+                <!-- KML / ROI Scope Badge (Shown automatically when clipped) -->
+                <div id="ibmZonesClippedBadge" class="hidden" style="font-size: 10px; font-weight: 700; color: #047857; background: rgba(16, 185, 129, 0.12); border: 1px solid rgba(16, 185, 129, 0.3); border-radius: 6px; padding: 4px 8px; display: flex; align-items: center; gap: 5px;">
+                  <span>✂️</span><span>Clipped Strictly Inside Active KML / ROI Boundary</span>
+                </div>
+
+                <!-- Live Cut vs Fill Summary KPI Strip -->
+                <div id="ibmZonesSummaryStrip" style="display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 4px; background: white; border: 1px solid #e2e8f0; border-radius: 7px; padding: 6px;">
+                  <div style="text-align: center; border-right: 1px solid #f1f5f9;">
+                    <div style="font-size: 8.5px; font-weight: 700; color: #64748b; text-transform: uppercase;">Detected Cut</div>
+                    <div id="ibmZonesSumCut" style="font-size: 10.5px; font-weight: 800; color: #7c3aed;">+0 m³</div>
+                  </div>
+                  <div style="text-align: center; border-right: 1px solid #f1f5f9;">
+                    <div style="font-size: 8.5px; font-weight: 700; color: #64748b; text-transform: uppercase;">Detected Fill</div>
+                    <div id="ibmZonesSumFill" style="font-size: 10.5px; font-weight: 800; color: #dc2626;">-0 m³</div>
+                  </div>
+                  <div style="text-align: center;">
+                    <div style="font-size: 8.5px; font-weight: 700; color: #64748b; text-transform: uppercase;">Net Balance</div>
+                    <div id="ibmZonesSumNet" style="font-size: 10.5px; font-weight: 800; color: #0f172a;">0 m³</div>
+                  </div>
+                </div>
+
+                <!-- Zone Filter Pills & Map Toggle -->
+                <div style="display: flex; justify-content: space-between; align-items: center; gap: 6px; flex-wrap: wrap;">
+                  <div style="display: flex; gap: 4px;">
+                    <button type="button" class="ibm-zone-filter-pill active" data-zone-filter="all" style="padding: 3px 8px; font-size: 10px; font-weight: 700; border-radius: 5px; border: 1px solid #7c3aed; background: #7c3aed; color: white; cursor: pointer; transition: all 0.15s;">All</button>
+                    <button type="button" class="ibm-zone-filter-pill" data-zone-filter="cut" style="padding: 3px 8px; font-size: 10px; font-weight: 700; border-radius: 5px; border: 1px solid #cbd5e1; background: white; color: #7c3aed; cursor: pointer; transition: all 0.15s;">Cut (Dumps)</button>
+                    <button type="button" class="ibm-zone-filter-pill" data-zone-filter="fill" style="padding: 3px 8px; font-size: 10px; font-weight: 700; border-radius: 5px; border: 1px solid #cbd5e1; background: white; color: #dc2626; cursor: pointer; transition: all 0.15s;">Fill (Voids)</button>
+                  </div>
+                  <label style="display: flex; align-items: center; gap: 4px; font-size: 10px; font-weight: 600; color: #475569; cursor: pointer;">
+                    <input type="checkbox" id="ibmToggleShowZones" checked style="accent-color: #7c3aed;">
+                    <span>Map Polygons</span>
+                  </label>
+                </div>
+
+                <!-- Relief / Height Threshold (Isolates Stockpiles & Pit Voids from Ground Drift) -->
+                <div style="display: flex; flex-direction: column; gap: 4px; background: white; border: 1px solid #e2e8f0; border-radius: 7px; padding: 7px 8px;">
+                  <div style="display: flex; justify-content: space-between; align-items: center;">
+                    <span style="font-size: 9.5px; font-weight: 700; color: #475569; text-transform: uppercase; letter-spacing: 0.3px;">Min Relief / Height:</span>
+                    <span id="ibmActiveHeightLabel" style="font-size: 9.5px; font-weight: 700; color: #7c3aed;">≥ 1.5m (Stockpiles)</span>
+                  </div>
+                  <div style="display: flex; flex-wrap: wrap; gap: 4px; margin-top: 2px;">
+                    <button type="button" class="ibm-zone-height-pill" data-height="1.0" style="padding: 3px 7px; font-size: 9.5px; font-weight: 700; border-radius: 4px; border: 1px solid #cbd5e1; background: white; color: #475569; cursor: pointer;">≥ 1.0m</button>
+                    <button type="button" class="ibm-zone-height-pill active" data-height="1.5" style="padding: 3px 7px; font-size: 9.5px; font-weight: 700; border-radius: 4px; border: 1px solid #7c3aed; background: #7c3aed; color: white; cursor: pointer;">≥ 1.5m</button>
+                    <button type="button" class="ibm-zone-height-pill" data-height="2.5" style="padding: 3px 7px; font-size: 9.5px; font-weight: 700; border-radius: 4px; border: 1px solid #cbd5e1; background: white; color: #475569; cursor: pointer;">≥ 2.5m</button>
+                    <button type="button" class="ibm-zone-height-pill" data-height="5.0" style="padding: 3px 7px; font-size: 9.5px; font-weight: 700; border-radius: 4px; border: 1px solid #cbd5e1; background: white; color: #7c3aed; cursor: pointer;">≥ 5.0m (Peaks)</button>
+                  </div>
+                  <!-- Custom Height Input -->
+                  <div style="display: flex; align-items: center; gap: 4px; margin-top: 4px; padding-top: 4px; border-top: 1px dashed #e2e8f0;">
+                    <div style="flex: 1; display: flex; align-items: center; gap: 3px;">
+                      <span style="font-size: 9.5px; color: #64748b; font-weight: 600;">Relief:</span>
+                      <input id="ibmZoneMinHeightInput" type="number" step="0.1" min="0.5" max="25" value="1.5" class="input" style="width: 100%; font-size: 11px; padding: 2px 4px; border-radius: 4px; border: 1px solid #cbd5e1; text-align: center; font-weight: 700;" title="Minimum height difference in meters">
+                      <span style="font-size: 9.5px; color: #64748b;">m</span>
+                    </div>
+                    <button id="btnIbmApplyZoneHeightFilter" type="button" style="padding: 3px 8px; font-size: 10px; font-weight: 700; background: #7c3aed; color: white; border: none; border-radius: 4px; cursor: pointer; transition: all 0.15s;">
+                      Apply
+                    </button>
+                  </div>
+                </div>
+
+                <!-- Display Presets (Clean Top-N & Area Thresholds) -->
+                <div style="display: flex; flex-direction: column; gap: 4px; background: white; border: 1px solid #e2e8f0; border-radius: 7px; padding: 7px 8px;">
+                  <div style="display: flex; justify-content: space-between; align-items: center;">
+                    <span style="font-size: 9.5px; font-weight: 700; color: #475569; text-transform: uppercase; letter-spacing: 0.3px;">Display Presets:</span>
+                    <span id="ibmActivePresetLabel" style="font-size: 9.5px; font-weight: 700; color: #7c3aed;">≥ 1,000 m²</span>
+                  </div>
+                  <div style="display: flex; flex-wrap: wrap; gap: 4px; margin-top: 2px;">
+                    <button type="button" class="ibm-zone-preset-pill" data-preset="top5" style="padding: 3px 7px; font-size: 9.5px; font-weight: 700; border-radius: 4px; border: 1px solid #cbd5e1; background: white; color: #475569; cursor: pointer;">Top 5</button>
+                    <button type="button" class="ibm-zone-preset-pill" data-preset="top10" style="padding: 3px 7px; font-size: 9.5px; font-weight: 700; border-radius: 4px; border: 1px solid #cbd5e1; background: white; color: #475569; cursor: pointer;">Top 10</button>
+                    <button type="button" class="ibm-zone-preset-pill active" data-preset="1000m" style="padding: 3px 7px; font-size: 9.5px; font-weight: 700; border-radius: 4px; border: 1px solid #7c3aed; background: #7c3aed; color: white; cursor: pointer;">≥ 1,000 m²</button>
+                    <button type="button" class="ibm-zone-preset-pill" data-preset="2500m" style="padding: 3px 7px; font-size: 9.5px; font-weight: 700; border-radius: 4px; border: 1px solid #cbd5e1; background: white; color: #475569; cursor: pointer;">≥ 2,500 m²</button>
+                    <button type="button" class="ibm-zone-preset-pill" data-preset="all" style="padding: 3px 7px; font-size: 9.5px; font-weight: 700; border-radius: 4px; border: 1px solid #cbd5e1; background: white; color: #475569; cursor: pointer;">All Detected</button>
+                  </div>
+
+                  <!-- Custom Area Input -->
+                  <div style="display: flex; align-items: center; gap: 4px; margin-top: 4px; padding-top: 4px; border-top: 1px dashed #e2e8f0;">
+                    <div style="flex: 1; display: flex; align-items: center; gap: 3px;">
+                      <span style="font-size: 9.5px; color: #64748b; font-weight: 600;">Area:</span>
+                      <input id="ibmZoneMinAreaInput" type="number" step="100" min="50" max="50000" value="1000" class="input" style="width: 100%; font-size: 11px; padding: 2px 4px; border-radius: 4px; border: 1px solid #cbd5e1; text-align: center; font-weight: 700;" title="Minimum cluster area in m²">
+                      <span style="font-size: 9.5px; color: #64748b;">m²</span>
+                    </div>
+                    <button id="btnIbmApplyZoneAreaFilter" type="button" style="padding: 3px 8px; font-size: 10px; font-weight: 700; background: #7c3aed; color: white; border: none; border-radius: 4px; cursor: pointer; transition: all 0.15s;">
+                      Apply
+                    </button>
+                  </div>
+                </div>
+
+                <!-- Sort, Map Badge Mode & Isolate Controls -->
+                <div style="display: flex; align-items: center; justify-content: space-between; gap: 5px; background: white; padding: 5px 7px; border-radius: 6px; border: 1px solid #e2e8f0;">
+                  <div style="display: flex; align-items: center; gap: 4px;">
+                    <span style="font-size: 9.5px; font-weight: 700; color: #64748b;">Sort:</span>
+                    <select id="ibmZoneSortSelect" style="font-size: 10px; font-weight: 700; color: #334155; border: 1px solid #cbd5e1; border-radius: 4px; padding: 2px 4px; background: #f8fafc;">
+                      <option value="volume">Volume</option>
+                      <option value="area">Area</option>
+                      <option value="relief">Max Height</option>
+                    </select>
+                  </div>
+                  <div style="display: flex; align-items: center; gap: 4px;">
+                    <button id="btnToggleZoneBadgeVol" type="button" title="Toggle volume on map badges" style="padding: 2px 6px; font-size: 9.5px; font-weight: 700; border-radius: 4px; border: 1px solid #7c3aed; background: #7c3aed; color: white; cursor: pointer;">ID + Vol</button>
+                    <button id="btnToggleZoneIsolate" type="button" title="Dim unselected zones on map" style="padding: 2px 6px; font-size: 9.5px; font-weight: 700; border-radius: 4px; border: 1px solid #cbd5e1; background: white; color: #475569; cursor: pointer;">Isolate</button>
+                  </div>
+                </div>
+
+                <!-- Scrollable Zone Cards List -->
+                <div id="ibmZonesCardsList" style="display: flex; flex-direction: column; gap: 6px; max-height: 240px; overflow-y: auto; padding-right: 2px;">
+                  <!-- Populated dynamically via renderIbmZonesList() -->
+                </div>
+
+                <!-- Batch Export Actions (All Visible Zones) -->
+                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding-top: 6px; border-top: 1px dashed #cbd5e1;">
+                  <button id="btnExportAllZonesKml" type="button" style="padding: 7px 6px; font-size: 10.5px; font-weight: 700; background: white; color: #5e19ea; border: 1.5px solid #7c3aed; border-radius: 7px; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 4px;">
+                    <span>🗺️</span><span>All Zones (.KML)</span>
+                  </button>
+                  <button id="btnExportAllZonesPdf" type="button" style="padding: 7px 6px; font-size: 10.5px; font-weight: 700; background: linear-gradient(135deg, #5e19ea, #7c3aed); color: white; border: none; border-radius: 7px; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 4px; box-shadow: 0 2px 6px rgba(94, 25, 234, 0.25);">
+                    <span>📄</span><span>Master Audit (.PDF)</span>
+                  </button>
+                </div>
+              </div>
             </div>
           </div>
 

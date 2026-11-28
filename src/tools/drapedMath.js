@@ -14,7 +14,13 @@ export function getDrapedPolygon3DPoints(rawPoints, isClosed = true) {
     const p0 = rawPoints[0];
     const px = p0.coord ? p0.coord.x : p0.point ? p0.point.x : p0.x;
     const py = p0.coord ? p0.coord.y : p0.point ? p0.point.y : p0.y;
-    const pz = p0.coord ? (p0.coord.z || 0) : p0.point ? (p0.point.z || 0) : (p0.z || 0);
+    let pz = p0.coord ? (p0.coord.z || 0) : p0.point ? (p0.point.z || 0) : (p0.z || 0);
+    if (map && typeof map.getElevationFast === "function") {
+      const sample = map.getElevationFast(px, py);
+      if (sample && sample.elevation !== undefined && !isNaN(sample.elevation)) {
+        pz = sample.elevation;
+      }
+    }
     return [new Vector3(px, py, pz)];
   }
 

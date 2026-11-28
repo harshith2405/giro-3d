@@ -27,6 +27,18 @@ export const state = {
   diffLayer: null,
   diffSource: null,
   diffCanvas: null,
+  ibmDetectedZones: [],
+  ibmAllDetectedZones: null,
+  selectedIbmZone: null,
+  ibmZoneFilter: "all", // "all" | "cut" | "fill"
+  ibmZonePreset: "1000m", // "top5" | "top10" | "1000m" | "2500m" | "all" | "custom"
+  ibmZoneThreshold: 1.5,
+  ibmZoneSortBy: "volume", // "volume" | "area" | "relief"
+  ibmZoneIsolateSelected: false,
+  ibmZoneBadgeMode: "compact_vol", // "compact" | "compact_vol"
+  ibmMinAreaFilter: 1000,
+  ibmMinVolumeFilter: 500,
+  isIbmZonesVisible: true,
 
   // Overlays & Workspaces
   isTerrainClippedToRoi: false,

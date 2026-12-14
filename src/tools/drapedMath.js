@@ -5,11 +5,15 @@ import { Vector3 } from "three";
 import { state } from "../core/state.js";
 
 /**
- * Generates terrain-clamped (draped) 3D points along the perimeter of a polygon.
- * Interpolates sub-points along each segment and samples real-world elevations from the terrain mesh.
+ * Generates terrain-clamped (draped) 3D points along a polyline or polygon perimeter.
+ * Caps segment sampling to every ~2 m (1–25 steps/edge) to preserve 60 fps responsiveness.
+ * @param {Array<Object>} rawPoints - Input vertices (`{ coord }`, `{ point }`, or `{ x, y, z }`).
+ * @param {boolean} [isClosed=true] - Whether to close the ring back to the first vertex.
+ * @returns {Array<Vector3>} Terrain-draped 3D points along the path.
  */
 export function getDrapedPolygon3DPoints(rawPoints, isClosed = true) {
   if (!rawPoints || rawPoints.length === 0) return [];
+  const map = state.map;
   if (rawPoints.length === 1) {
     const p0 = rawPoints[0];
     const px = p0.coord ? p0.coord.x : p0.point ? p0.point.x : p0.x;
@@ -24,7 +28,6 @@ export function getDrapedPolygon3DPoints(rawPoints, isClosed = true) {
     return [new Vector3(px, py, pz)];
   }
 
-  const map = state.map;
   const count = rawPoints.length;
   const numEdges = isClosed ? count : count - 1;
   const draped = [];
@@ -78,7 +81,12 @@ export function getDrapedPolygon3DPoints(rawPoints, isClosed = true) {
 }
 
 /**
- * Reconstructs high-density draped 3D points between two endpoints given an elevation array.
+ * Reconstructs draped 3D points between two endpoints from a sampled elevation array.
+ * Adds a +0.35 m Z offset so the rendered profile line clears the terrain mesh without z-fighting.
+ * @param {{ x: number, y: number, z?: number }} startPt - Profile start coordinate.
+ * @param {{ x: number, y: number, z?: number }} endPt - Profile end coordinate.
+ * @param {Array<number>} elevationsArray - Sampled elevation values ordered from start to end.
+ * @returns {Array<Vector3>} Interpolated 3D points ready for rendering.
  */
 export function buildProfile3DPointsFromElevations(startPt, endPt, elevationsArray) {
   if (!startPt || !endPt || !elevationsArray || elevationsArray.length < 2) return [];
@@ -97,7 +105,9 @@ export function buildProfile3DPointsFromElevations(startPt, endPt, elevationsArr
 }
 
 /**
- * Serialize [ [x,y], ... ] into an SVG points string.
+ * Serializes 2D coordinate pairs into an SVG `points` attribute string.
+ * @param {Array<[number, number]>} points - Array of `[x, y]` screen coordinates.
+ * @returns {string} Space-separated `"x,y"` pairs.
  */
 export function pointsToString(points) {
   return points.map(([x, y]) => `${x},${y}`).join(" ");

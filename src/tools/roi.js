@@ -21,7 +21,14 @@ import { fetchSavedRois } from "../services/savedRois.js";
 const DEPTH_X = 22;
 const DEPTH_Y = -18;
 
-/** Draw 2.5D isometric extruded bounding box between two screen points */
+/**
+ * Renders a 2.5D isometric extruded SVG bounding box between two screen-space corners.
+ * Hides the overlay when the dragged box is smaller than 3x3 pixels to avoid tiny visual artifacts.
+ * @param {number} x1 - Drag start X coordinate in screen pixels.
+ * @param {number} y1 - Drag start Y coordinate in screen pixels.
+ * @param {number} x2 - Drag end X coordinate in screen pixels.
+ * @param {number} y2 - Drag end Y coordinate in screen pixels.
+ */
 export function drawRoiBox(x1, y1, x2, y2) {
   const roiSvg = document.getElementById("roiSvg");
   const roiFaceTop = document.getElementById("roiFaceTop");
@@ -81,7 +88,10 @@ export function drawRoiBox(x1, y1, x2, y2) {
   if (roiSvg) roiSvg.style.display = "block";
 }
 
-/** Update perimeter / area readout from world-space Box ROI coordinates */
+/**
+ * Computes 2D width, height, perimeter, and area from world-space Box ROI bounds
+ * and updates the ROI metrics DOM readout.
+ */
 export function updateRoiMetrics() {
   const roiMetrics = document.getElementById("roiMetrics");
   const roiPerimeter = document.getElementById("roiPerimeter");
@@ -103,7 +113,10 @@ export function updateRoiMetrics() {
   }
 }
 
-/** Redraw polygon ROI boundary overlay with draped perimeter points */
+/**
+ * Redraws the polygon ROI SVG overlay with vertex markers and terrain-draped edges.
+ * Caches `getBoundingClientRect()` once per pass and skips vertices projected behind the camera.
+ */
 export function updateRoiPolySvg() {
   const roiPolySvg = document.getElementById("roiPolySvg");
   const roiPolyPolygonOverlay = document.getElementById("roiPolyPolygonOverlay");
@@ -163,7 +176,10 @@ export function updateRoiPolySvg() {
   }
 }
 
-/** Calculate 2D Area and Perimeter of Polygon ROI */
+/**
+ * Computes 2D shoelace area and perimeter for the current polygon ROI and updates the HUD readout.
+ * @returns {{ area: number, perimeter: number }} Area in square meters and perimeter in meters.
+ */
 export function calculateRoiPolyMetrics() {
   const roiArea = document.getElementById("roiArea");
   const roiPerimeter = document.getElementById("roiPerimeter");
@@ -184,7 +200,11 @@ export function calculateRoiPolyMetrics() {
   return { area, perimeter };
 }
 
-/** Clip Giro3D terrain to the exact Polygon ROI boundary using centered planes */
+/**
+ * Reloads the terrain to the polygon's bounding extent and clips it to the exact polygon boundary.
+ * Computes signed-area winding for inward normals and shifts plane constants into `map.worldToLocal`
+ * space to prevent WebGL clipping-plane offset artifacts at large geographic coordinates.
+ */
 export function applyRoiPolyClipping() {
   if (state.roiPolyPoints.length < 3) return;
 
@@ -300,6 +320,10 @@ const ROI_ICONS = {
 let activeRoiMode = "RECT";
 let kmlWorldPoints = [];
 
+/**
+ * Updates the active ROI sub-mode and swaps the main toolbar ROI button icon accordingly.
+ * @param {"RECT"|"POLY"|"KML"|"BOX"} mode - ROI sub-mode identifier.
+ */
 export function setActiveRoiSubMode(mode) {
   activeRoiMode = mode;
   const mainRoiIcon = document.getElementById("mainRoiIcon");
@@ -308,6 +332,10 @@ export function setActiveRoiSubMode(mode) {
   }
 }
 
+/**
+ * Highlights the selected left-sidebar ROI button while clearing active state from siblings.
+ * @param {HTMLElement|null} activeBtn - Button element to mark active, or `null` to clear all.
+ */
 export function highlightLeftRoiBtn(activeBtn) {
   const btnLeftBoxRoi = document.getElementById("btnLeftBoxRoi");
   const btnLeftPolyRoi = document.getElementById("btnLeftPolyRoi");
@@ -316,6 +344,9 @@ export function highlightLeftRoiBtn(activeBtn) {
   if (activeBtn) activeBtn.classList.add("active");
 }
 
+/**
+ * Toggles rectangular Box ROI drag-selection mode and locks orbit controls while selecting.
+ */
 export function triggerRectRoi() {
   const mainRoiBtn = document.getElementById("mainRoiBtn");
   const selectROI = document.getElementById("selectROI");
@@ -339,6 +370,10 @@ export function triggerRectRoi() {
   setLiveGuidance("📐", "Click and drag over the map to draw a rectangular clipping box.");
 }
 
+/**
+ * Toggles polygon ROI vertex-picking mode, disabling orbit controls and resetting prior points.
+ * @param {Event} [e] - Optional click event used as fallback button source.
+ */
 export function startRoiPolyDrawing(e) {
   const mainRoiBtn = document.getElementById("mainRoiBtn");
   const btn = mainRoiBtn || (e ? e.currentTarget : null);
@@ -367,6 +402,10 @@ export function startRoiPolyDrawing(e) {
   setLiveGuidance("✂️", "Click points on map to build clipping polygon. Double-click to clip terrain.");
 }
 
+/**
+ * Projects loaded KML world vertices into screen space and updates the KML SVG path overlay.
+ * Hides the SVG when no KML points exist or the first point lies behind the camera.
+ */
 export function updateKmlSvg() {
   const kmlSvg = document.getElementById("kmlSvg");
   const kmlLine = document.getElementById("kmlLine");
@@ -399,7 +438,10 @@ export function updateKmlSvg() {
   }
 }
 
-/** Initialize ROI User Interface & canvas interactions */
+/**
+ * Initializes all ROI UI controls, KML file parsing/reprojection, save/reset actions,
+ * and canvas mouse drag handlers for rectangular Box ROI terrain clipping.
+ */
 export function initRoiUI() {
   const canvas = state.instance?.domElement;
   const mainRoiBtn = document.getElementById("mainRoiBtn");

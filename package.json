@@ -9,10 +9,12 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "@giro3d/giro3d": "0.41.0",
+    "@giro3d/giro3d": "2.0.3",
     "chart.js": "^4.4.7",
+    "ol": "10.9.0",
+    "polygon-clipping": "0.15.7",
     "proj4": "^2.15.0",
-    "three": "0.169.0"
+    "three": "0.180.0"
   },
   "devDependencies": {
     "autoprefixer": "^10.4.20",

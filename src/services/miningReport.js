@@ -6,7 +6,10 @@ import autoTable from "jspdf-autotable";
 import { state } from "../core/state.js";
 
 /**
- * Formats a number with comma grouping and fixed decimals
+ * Formats a numeric value with US comma grouping and fixed decimal precision.
+ * @param {number|null|undefined} val - Number to format.
+ * @param {number} [decimals=2] - Number of fractional digits.
+ * @returns {string} Formatted numeric string, or `"0.00"` for null/NaN inputs.
  */
 function formatNum(val, decimals = 2) {
   if (val == null || isNaN(val)) return "0.00";
@@ -17,13 +20,10 @@ function formatNum(val, decimals = 2) {
 }
 
 /**
- * Generates and downloads a multi-page executive mining volume DoD audit report.
- * Features 3 structured tables:
- *   Table 1: Monthly Survey Status (Level-to-Even Baseline)
- *   Table 2: Volumetric Difference / Evolution Between Surveys
- *   Table 3: Swell Factor Accounting (1.0x vs 1.1x vs 1.2x)
+ * Generates and downloads a 2-page executive mining volume DoD audit PDF with in-situ, swell-factor,
+ * and spatial heatmap sections. Uses ASCII arrows in the legend to avoid jsPDF font encoding bugs.
  * @param {Object} volData - Calculated volumetric metrics object.
- * @returns {jsPDF} The generated jsPDF document instance.
+ * @returns {jsPDF|null} The generated jsPDF document instance, or null if input is missing.
  */
 export function generateMiningVolumePDFReport(volData) {
   if (!volData) {
@@ -40,7 +40,7 @@ export function generateMiningVolumePDFReport(volData) {
   const pageWidth = doc.internal.pageSize.getWidth();
   const pageHeight = doc.internal.pageSize.getHeight();
 
-  const currentSurvey = volData.currentSurveyName || state.activeProject?.displayName || "October 2026";
+  const currentSurvey = volData.currentSurveyName || state.activeProject?.displayName || "November 2026";
   const pastSurvey = volData.pastSurveyName || "Base Survey";
   const projectName = state.activeProject?.name || state.activeProject?.displayName || "Chatti Bariatu Coal Mining Project";
   const reportDate = new Date().toLocaleString();
@@ -434,10 +434,9 @@ export function generateMiningVolumePDFReport(volData) {
 
 /**
  * Generates and downloads an executive single-zone volumetric audit certificate (PDF).
- * Custom-tailored for a specific detected Cut or Fill polygon zone.
- * 
+ * Custom-tailored for a specific detected Cut or Fill polygon zone with 1.0x/1.1x/1.2x swell scenarios.
  * @param {Object} zoneData - The zone data object.
- * @returns {jsPDF} The generated jsPDF instance.
+ * @returns {jsPDF|null} The generated jsPDF instance, or null if `zoneData` is missing.
  */
 export function generateSingleZonePDFReport(zoneData) {
   if (!zoneData) {
@@ -455,7 +454,7 @@ export function generateSingleZonePDFReport(zoneData) {
   const pageHeight = doc.internal.pageSize.getHeight();
 
   const projectName = state.activeProject?.name || state.activeProject?.displayName || "Chatti Bariatu Coal Mining Project";
-  const currentSurvey = zoneData.currentSurvey || state.activeProject?.displayName || "October 2026";
+  const currentSurvey = zoneData.currentSurvey || state.activeProject?.displayName || "November 2026";
   const pastSurvey = zoneData.pastSurvey || "Previous Survey";
   const reportDate = new Date().toLocaleString();
 
@@ -735,7 +734,7 @@ export function generateAllZonesSummaryPDFReport(zones) {
   const pageWidth = doc.internal.pageSize.getWidth();
   const pageHeight = doc.internal.pageSize.getHeight();
   const projectName = state.activeProject?.name || state.activeProject?.displayName || "Chatti Bariatu Coal Mining Project";
-  const currentSurvey = zones[0]?.currentSurvey || state.activeProject?.displayName || "October 2026";
+  const currentSurvey = zones[0]?.currentSurvey || state.activeProject?.displayName || "November 2026";
   const pastSurvey = zones[0]?.pastSurvey || "Previous Survey";
   const reportDate = new Date().toLocaleString();
 

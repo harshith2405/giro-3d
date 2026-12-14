@@ -9,6 +9,7 @@ export const state = {
   orthoLayer: null,
   activeProject: null,
   elevationRange: { min: 0, max: 1000 },
+  terrainExaggeration: 1.0,
   slopeColorMap: null,
   controls: null,
 
@@ -30,6 +31,7 @@ export const state = {
   ibmDetectedZones: [],
   ibmAllDetectedZones: null,
   selectedIbmZone: null,
+  ibmCurrentVolumeOutlineId: null,
   ibmZoneFilter: "all", // "all" | "cut" | "fill"
   ibmZonePreset: "1000m", // "top5" | "top10" | "1000m" | "2500m" | "all" | "custom"
   ibmZoneThreshold: 1.5,
@@ -63,6 +65,7 @@ export const state = {
 
   // Simple / Path Profile / Volume Measurements
   measureState: "IDLE", // IDLE | SELECTING | FINISHED | FINISHED_VOLUME | FINISHED_POINT | FINISHED_ROI_POLY | SELECTING_POINT
+  workspaceDrawingKind: null,
   measureMode: "NONE", // NONE | SIMPLE | PROFILE | REDRAW | VOLUME | POINT | ROI_POLY
   measureStartPoint: null,
   measureEndPoint: null,
@@ -107,13 +110,20 @@ export const state = {
   currentViewingFeature: null,
 };
 
-/** Update the on-screen status text (if a `.status` element exists). */
+/**
+ * Update the on-screen status bar text if a `.status` element is present.
+ * @param {string} text - Status message to display.
+ */
 export function updateStatus(text) {
   const el = document.querySelector(".status");
   if (el) el.textContent = text;
 }
 
-/** Top-Center Live Map Guidance HUD Helper */
+/**
+ * Update or hide the top-center live map guidance HUD banner.
+ * @param {string} icon - Emoji or icon text shown beside the guidance message.
+ * @param {string} text - Guidance prompt; passing an empty string hides the HUD.
+ */
 export function setLiveGuidance(icon, text) {
   const liveGuidanceHud = document.getElementById("liveGuidanceHud");
   const guidanceIcon = document.getElementById("guidanceIcon");

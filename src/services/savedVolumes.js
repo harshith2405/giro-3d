@@ -5,17 +5,20 @@ import { Vector3 } from "three";
 import Coordinates from "@giro3d/giro3d/core/geographic/Coordinates.js";
 import { giroCrs } from "../config/crs.js";
 import { state } from "../core/state.js";
-import { getReportsFolder } from "../ui/roleGating.js";
 import { showCustomAlert, showCustomConfirm, showCustomPrompt } from "../ui/dialogs.js";
 import { showQuickInfoPopover, hideQuickInfoPopover } from "../ui/popover.js";
 import { showUnifiedInfoPanel, updateInfoPanelRenameTrigger, syncFolderDropdowns, addKnownVolumeFolder } from "../ui/infoPanel.js";
-import { deleteFile } from "./api.js";
+import { listSurveyFiles, storageLocation, isDrawingFile, deleteFile } from "./api.js";
 import { clearAllLeftPanelState, restoreFullMapIfClipped } from "./clearState.js";
 import { isFeatureInsideActiveRoi, showRoiWorkspaceNotice, hideRoiWorkspaceNotice } from "../tools/roiState.js";
 import { updateVolumeSvg } from "../tools/volume.js";
 import { updateMultiOverlaySvg } from "../tools/multiOverlay.js";
 
-/** Fetch saved volumes from backend API gateway */
+/**
+ * Fetches saved volume JSON files for the active survey, groups them by folder, and renders both panels.
+ * Uses timestamp cache-busters (`no-store`) against stale S3 JSON and skips un-foldered drawing files.
+ * @returns {Promise<void>}
+ */
 export async function fetchSavedVolumes() {
   const volumesList = document.getElementById("volumesList");
   const featuresListPolygons = document.getElementById("featuresListPolygons");
@@ -29,13 +32,8 @@ export async function fetchSavedVolumes() {
     let jsonFiles = [];
 
     try {
-      const apiUrl = `https://zkhfgqgrwj.execute-api.ap-south-2.amazonaws.com/upload-url?projectId=${encodeURIComponent(state.activeProject.folderName)}&surveyId=${encodeURIComponent(state.activeProject.surveyId)}&type=volumes&folder=${encodeURIComponent(getReportsFolder())}`;
-      const response = await fetch(apiUrl, { method: "GET", cache: "no-store" });
-      if (response.ok) {
-        const rawFiles = await response.json();
-        const files = Array.isArray(rawFiles) ? rawFiles : [];
-        jsonFiles = files.filter(f => f && f.fileName && f.fileName.endsWith(".json"));
-      }
+      const files = await listSurveyFiles("volumes", state.activeProject);
+      jsonFiles = files.filter(f => f && f.fileName && f.fileName.endsWith(".json"));
     } catch (netErr) {
       console.warn("Could not load volumes", netErr);
     }
@@ -52,6 +50,7 @@ export async function fetchSavedVolumes() {
         const res = await fetch(_url + _cacheBuster, { cache: "no-store" });
         if (!res.ok) continue;
         const metadata = await res.json();
+        if (isDrawingFile(file.fileName) && !metadata.folder) continue;
         const fallbackFolder = file.fileName.includes("/") ? file.fileName.split("/")[0] : "";
         const folderName = (metadata.folder && metadata.folder.trim()) ? metadata.folder.trim() : (fallbackFolder || "General");
         metadata.folder = folderName;
@@ -77,12 +76,18 @@ export async function fetchSavedVolumes() {
     Object.keys(volumeFolders).forEach(f => state.knownVolumeFolders.add(f));
     syncFolderDropdowns("VOLUME");
 
+    /**
+     * Renders a collapsible volume folder with overlay toggle, draw button, rename/delete actions, and items.
+     * @param {string} folderName - Display name of the volume folder.
+     * @param {Array<{file: object, metadata: object}>} folderItems - Volume entries belonging to this folder.
+     * @param {HTMLElement} targetContainer - Target list container (`volumesList` or `featuresListPolygons`).
+     */
     const renderFolder = (folderName, folderItems, targetContainer) => {
       const folderGroup = document.createElement("div");
       folderGroup.className = "folder-group";
 
       const svgFolder = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#5e19ea" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="margin-right: 6px; flex-shrink: 0;"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg>`;
-      const svgChevron = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#64748b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="chevron-icon" style="transition: transform 0.2s ease; transform: rotate(-90deg);"><polyline points="6 9 12 15 18 9"></polyline></svg>`;
+      const svgChevron = `<button type="button" class="ws-expand-icon" aria-label="Expand or collapse volumes folder" aria-expanded="false"><span class="ws-chevron" aria-hidden="true"></span></button>`;
 
       const fHeader = document.createElement("div");
       fHeader.className = "folder-header";
@@ -102,6 +107,22 @@ export async function fetchSavedVolumes() {
           ${svgChevron}
         </div>
       `;
+
+      const draw = document.createElement("button");
+      draw.type = "button";
+      draw.className = "ws-folder-draw";
+      draw.title = "Draw in " + folderName;
+      draw.setAttribute("aria-label", draw.title);
+      draw.textContent = "+";
+      draw.onclick = event => {
+        event.stopPropagation();
+        document.dispatchEvent(new CustomEvent("workspace-draw", { detail: { kind: "Volume", folder: folderName } }));
+      };
+      const actions = fHeader.lastElementChild;
+      const disclosure = actions.querySelector(".ws-expand-icon");
+      const visibility = actions.querySelector(".folder-view-toggle");
+      visibility.querySelector("input").setAttribute("aria-label", "Show all in " + folderName);
+      actions.append(visibility, draw, disclosure);
 
       const folderVolToggle = fHeader.querySelector(".toggle-folder-view-volumes");
       folderVolToggle?.addEventListener("change", (e) => {
@@ -148,12 +169,12 @@ export async function fetchSavedVolumes() {
             try {
               metadata.folder = cleanName;
               const baseFileName = file.fileName.split("/").pop();
-              const newFileName = `${cleanName}/${baseFileName}`;
+              const newFileName = isDrawingFile(file.fileName) ? file.fileName : `${cleanName}/${baseFileName}`;
               const jsonBlob = new Blob([JSON.stringify(metadata, null, 2)], { type: "application/json" });
               const jsonRes = await fetch("https://zkhfgqgrwj.execute-api.ap-south-2.amazonaws.com/upload-url", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ projectId: state.activeProject.folderName, surveyId: state.activeProject.surveyId, type: "volumes", fileName: newFileName, folder: getReportsFolder() })
+                body: JSON.stringify({ projectId: state.activeProject.folderName, surveyId: state.activeProject.surveyId, type: "volumes", fileName: newFileName, ...storageLocation(newFileName) })
               });
               if (jsonRes.ok) {
                 const { uploadUrl } = await jsonRes.json();
@@ -173,6 +194,7 @@ export async function fetchSavedVolumes() {
         }
         await fetchSavedVolumes();
         syncFolderDropdowns("VOLUME", cleanName);
+        document.dispatchEvent(new Event("workspace-sync"));
       });
 
       const delBtn = fHeader.querySelector(".btn-delete-folder-trigger");
@@ -187,6 +209,7 @@ export async function fetchSavedVolumes() {
             state.knownVolumeFolders.delete(folderName);
             await fetchSavedVolumes();
             syncFolderDropdowns("VOLUME");
+            document.dispatchEvent(new Event("workspace-sync"));
           }
           return;
         }
@@ -204,6 +227,7 @@ export async function fetchSavedVolumes() {
             state.knownVolumeFolders.delete(folderName);
             await fetchSavedVolumes();
             syncFolderDropdowns("VOLUME");
+            document.dispatchEvent(new Event("workspace-sync"));
           } catch (err) {
             console.error("Error deleting volume folder items", err);
             await showCustomAlert("Failed to delete all items in volume folder: " + err.message, "Error", "error");
@@ -219,8 +243,7 @@ export async function fetchSavedVolumes() {
         if (e.target.closest(".btn-delete-folder-trigger") || e.target.closest(".btn-rename-folder-trigger")) return;
         const isHidden = fContent.style.display === "none";
         fContent.style.display = isHidden ? "flex" : "none";
-        const chevron = fHeader.querySelector(".chevron-icon");
-        if (chevron) chevron.style.transform = isHidden ? "rotate(0deg)" : "rotate(-90deg)";
+        disclosure.setAttribute("aria-expanded", String(isHidden));
       });
 
       const isFeaturesSection = (targetContainer === featuresListPolygons);
@@ -240,8 +263,9 @@ export async function fetchSavedVolumes() {
           item.innerHTML = `
             <div style="display: flex; align-items: center; justify-content: space-between; width: 100%;">
               <div style="display: flex; align-items: center; flex: 1; min-width: 0; gap: 8px;">
-                ${isFeaturesSection ? "" : svg}
+                ${isFeaturesSection ? '<svg class="ws-glyph" aria-hidden="true"><use href="#wsIconVolume"></use></svg>' : svg}
                 <span class="item-title" style="flex: 1; font-weight: 500; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="${niceName}">${niceName}</span>
+                ${isFeaturesSection ? '<span class="ws-file-type">Volume</span>' : ""}
               </div>
               <div style="display: flex; align-items: center; gap: 6px; flex-shrink: 0; margin-left: 8px;">
                 ${renameVolBtnHtml}
@@ -275,7 +299,7 @@ export async function fetchSavedVolumes() {
               const res = await fetch(`https://zkhfgqgrwj.execute-api.ap-south-2.amazonaws.com/upload-url`, {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ projectId: state.activeProject.folderName, surveyId: state.activeProject.surveyId, type: "volumes", fileName: file.fileName, folder: getReportsFolder() })
+                body: JSON.stringify({ projectId: state.activeProject.folderName, surveyId: state.activeProject.surveyId, type: "volumes", fileName: file.fileName, ...storageLocation(file.fileName) })
               });
               if (res.ok) {
                 const { uploadUrl } = await res.json();
@@ -284,6 +308,7 @@ export async function fetchSavedVolumes() {
                 }
               }
               fetchSavedVolumes();
+              document.dispatchEvent(new Event("workspace-sync"));
             } catch (err) {
               console.error("Rename volume error:", err);
               await showCustomAlert("Failed to rename volume: " + err.message, "Error", "error");
@@ -291,6 +316,9 @@ export async function fetchSavedVolumes() {
           });
 
           const infoVolBtn = item.querySelector(".btn-row-info-trigger");
+          /**
+           * Formats 2D area, perimeter, cut/fill/net volumes, and date into the quick-info popover.
+           */
           const triggerVolumeQuickInfo = () => {
             const cutNum = parseFloat(String(metadata?.cutVolume || "").replace(/[^0-9.-]/g, "")) || 0;
             const fillNum = parseFloat(String(metadata?.fillVolume || "").replace(/[^0-9.-]/g, "")) || 0;
@@ -326,12 +354,18 @@ export async function fetchSavedVolumes() {
                 delVolBtn.disabled = true;
                 await deleteFile("volumes", file.fileName);
                 fetchSavedVolumes();
+                document.dispatchEvent(new Event("workspace-sync"));
               } catch (err) {
                 await showCustomAlert("Failed to delete volume: " + err.message, "Error", "error");
               }
             }
           });
 
+          /**
+           * Projects a saved volume polygon onto the terrain and populates the mini-metrics and info panels.
+           * Prompts to restore clipped ROI terrain (with a 400ms reload delay) if outside ROI bounds, and re-projects after `requestAnimationFrame` for fresh camera matrices.
+           * @returns {Promise<void>}
+           */
           const loadVolumeAction = async () => {
             if (state.isTerrainClippedToRoi) {
               const pts = metadata?.points;
@@ -363,7 +397,7 @@ export async function fetchSavedVolumes() {
                 metadata.folder = folderName || metadata.folder || "";
               }
 
-              window.currentViewingFeature = {
+              state.currentViewingFeature = window.currentViewingFeature = {
                 type: "VOLUME",
                 name: niceName,
                 file,
@@ -472,7 +506,10 @@ export async function fetchSavedVolumes() {
   }
 }
 
-/** Toggle Volumes Manage / Edit Mode (shows rename and delete icons) */
+/**
+ * Toggles edit/manage mode for saved volumes and folders, showing or hiding rename and delete icons.
+ * @param {boolean} [enable=!state.isVolumesEditMode] - Explicit edit-mode state; toggles current state if omitted.
+ */
 export function toggleVolumesEditMode(enable = !state.isVolumesEditMode) {
   state.isVolumesEditMode = enable;
   const btnManageVolumesFolder = document.getElementById("btnManageVolumesFolder");
@@ -492,7 +529,9 @@ export function toggleVolumesEditMode(enable = !state.isVolumesEditMode) {
   });
 }
 
-/** Initialize Saved Volumes UI bindings */
+/**
+ * Binds saved-volumes section collapse, manage-mode triggers, and new-folder prompts, and attaches helpers to `window`.
+ */
 export function initSavedVolumesUI() {
   const savedVolumesHeader = document.getElementById("savedVolumesHeader");
   const volumesCarrot = document.getElementById("volumesCarrot");
@@ -502,7 +541,7 @@ export function initSavedVolumesUI() {
     if (!volumesPanelContent) return;
     const show = volumesPanelContent.style.display === "none";
     volumesPanelContent.style.display = show ? "block" : "none";
-    if (volumesCarrot) volumesCarrot.textContent = show ? "▼" : "▲";
+    if (volumesCarrot) volumesCarrot.setAttribute("aria-expanded", String(show));
   });
 
   document.getElementById("btnManageVolumesFolder")?.addEventListener("click", (e) => {

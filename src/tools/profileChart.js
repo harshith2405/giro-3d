@@ -56,6 +56,11 @@ const pinnedIndicatorPlugin = {
   }
 };
 
+/**
+ * Lazily initializes the mini and full Chart.js elevation profile charts with hover/pin callbacks,
+ * and syncs or clears the optional historical comparison dataset.
+ * @returns {void}
+ */
 export function initCharts() {
   const miniCanvas = document.getElementById("elevationMiniChart");
   const fullCanvas = document.getElementById("elevationFullChart");

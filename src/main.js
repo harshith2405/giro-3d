@@ -6,12 +6,13 @@ import { getActiveProjectConfig } from "./config/projects.js";
 import { state } from "./core/state.js";
 import { initEngine } from "./core/engine.js";
 import { initCamera, initCameraUI } from "./core/camera.js";
-import { loadProject } from "./core/projectLoader.js";
+import { loadProject, initTerrainExaggerationUI } from "./core/projectLoader.js";
 import { initDialogs } from "./ui/dialogs.js";
 import { initCoordinateReadout } from "./ui/coordinates.js";
 import { applyIbmRoleGating } from "./ui/roleGating.js";
 import { initViewportUI } from "./ui/viewport.js";
 import { initInfoPanelUI } from "./ui/infoPanel.js";
+import { initWorkspace } from "./ui/workspace.js";
 import { initCharts } from "./tools/profileChart.js";
 import { initMeasureUI } from "./tools/measure.js";
 import { initProfileUI } from "./tools/profile.js";
@@ -27,6 +28,10 @@ import { initSavedRoisUI, fetchSavedRois } from "./services/savedRois.js";
 import { initMultiOverlayUI } from "./tools/multiOverlay.js";
 import { initCanvasInteractions } from "./tools/canvasInteractions.js";
 
+/**
+ * Bootstrap the Polygon 3D viewer: initialize projections, UI, Giro3D engine, tools, active project, and saved features.
+ * @returns {Promise<void>}
+ */
 async function bootstrap() {
   console.log("🚀 Initializing Polygon 3D Geospatial Viewer...");
 
@@ -43,6 +48,7 @@ async function bootstrap() {
   initCamera(instance);
   initCameraUI();
   initCoordinateReadout();
+  initTerrainExaggerationUI();
 
   // 4. Initialize Tools & Graphs
   initCharts();
@@ -60,6 +66,7 @@ async function bootstrap() {
   initSavedRoisUI();
   initMultiOverlayUI();
   initCanvasInteractions();
+  initWorkspace();
 
   // 5. Load Active Project Config
   const activeProject = getActiveProjectConfig();

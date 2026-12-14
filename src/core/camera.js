@@ -23,6 +23,12 @@ let camVelocityX = 0;
 let camVelocityY = 0;
 let animFrameId = null;
 
+/**
+ * Initializes MapControls, camera clipping planes, camera UI, and wheel zoom during drawing modes.
+ * Intercepts canvas wheel events when controls are disabled so users can still zoom while drawing.
+ * @param {object} instance - Active Giro3D instance.
+ * @returns {MapControls} Configured MapControls instance.
+ */
 export function initCamera(instance) {
   instance.view.camera.near = 0.1;
   instance.view.camera.far = 1e6;
@@ -72,6 +78,10 @@ export function initCamera(instance) {
 
 /**
  * Projects a world-space point to screen pixel coordinates with near-frustum clipping.
+ * Checks camera-space depth against the near limit first to avoid inverted NDC coordinates behind the camera.
+ * @param {Vector3} worldPoint - World-space 3D coordinate.
+ * @param {DOMRect|null} [rectOverride=null] - Optional canvas bounding rect override.
+ * @returns {{x: number, y: number, z: number, isBehind: boolean}} Projected screen position and visibility flag.
  */
 export function projectToScreen(worldPoint, rectOverride = null) {
   const instance = state.instance;
@@ -103,7 +113,10 @@ export function projectToScreen(worldPoint, rectOverride = null) {
 }
 
 /**
- * Frame camera smoothly on given geographic extent, taking into account the left sidebar flyout.
+ * Frames the camera smoothly over a geographic extent, centered within the unobstructed viewport.
+ * Offsets the target horizontally to compensate for the left sidebar and open flyout panel.
+ * @param {Extent} extent - Geographic extent to frame.
+ * @param {boolean} [extentOverride=false] - Uses wider framing margin when true.
  */
 export function frameCameraOnExtent(extent, extentOverride = false) {
   const instance = state.instance;
@@ -146,9 +159,15 @@ export function frameCameraOnExtent(extent, extentOverride = false) {
 }
 
 /**
- * Position camera looking straight down (tilt = 0) scaled to feature span in visible canvas.
+ * Positions the camera looking straight down (tilt = 0) scaled to a feature span in the visible canvas.
+ * Cancels any in-flight camera animation and accounts for left flyout and optional right panel insets.
+ * @param {number} targetX - Target world X coordinate.
+ * @param {number} targetY - Target world Y coordinate.
+ * @param {number} [span=300] - Feature span in world units used to derive altitude.
+ * @param {boolean} [animate=true] - Whether to animate smoothly or snap immediately.
+ * @param {number} [rightInset=0] - Right-side UI inset in pixels.
  */
-export function setCameraTopDown(targetX, targetY, span = 300, animate = true) {
+export function setCameraTopDown(targetX, targetY, span = 300, animate = true, rightInset = 0) {
   const instance = state.instance;
   const controls = state.controls;
   if (!instance || !instance.view || !instance.view.camera || !controls) return;
@@ -177,7 +196,7 @@ export function setCameraTopDown(targetX, targetY, span = 300, animate = true) {
 
   const visibleWorldH = 2 * altitudeDist * Math.tan(fovRad / 2);
   const worldPerPixel = visibleWorldH / winH;
-  const shiftWorldX = (leftOffset / 2) * worldPerPixel;
+  const shiftWorldX = ((leftOffset - rightInset) / 2) * worldPerPixel;
 
   const adjustedTargetX = targetX - shiftWorldX;
 
@@ -200,6 +219,10 @@ export function setCameraTopDown(targetX, targetY, span = 300, animate = true) {
   const durationMs = 500;
   const startTime = performance.now();
 
+  /**
+   * Advances one frame of the easeInOutCubic camera flight animation and syncs sliders.
+   * @param {number} now - High-resolution timestamp from requestAnimationFrame.
+   */
   function stepFlight(now) {
     const elapsed = now - startTime;
     const progress = Math.min(elapsed / durationMs, 1);
@@ -235,6 +258,10 @@ export function setCameraTopDown(targetX, targetY, span = 300, animate = true) {
 // ---------------------------------------------------------------------------
 let cameraUiInitialized = false;
 
+/**
+ * Reads azimuth and polar angles from MapControls and updates the heading/tilt slider UI.
+ * Exits early when `suppressSliderSync` is active to prevent feedback loops during slider drags.
+ */
 export function syncSlidersFromCamera() {
   if (suppressSliderSync) return;
   const controls = state.controls;
@@ -255,6 +282,10 @@ export function syncSlidersFromCamera() {
   if (tiltValue) tiltValue.textContent = tilt + "°";
 }
 
+/**
+ * Applies heading and tilt slider values to MapControls by temporarily locking angle bounds.
+ * Sets `suppressSliderSync` during the update so control change events do not overwrite the sliders.
+ */
 export function applyCameraFromSliders() {
   const controls = state.controls;
   const instance = state.instance;
@@ -295,6 +326,10 @@ export function applyCameraFromSliders() {
   suppressSliderSync = false;
 }
 
+/**
+ * Binds camera slider inputs, reset button, and smooth arrow-key panning listeners.
+ * Guarded by `cameraUiInitialized` so repeated calls across project switches do not duplicate listeners.
+ */
 export function initCameraUI() {
   if (cameraUiInitialized) return;
   cameraUiInitialized = true;
@@ -344,9 +379,15 @@ export function initCameraUI() {
   syncSlidersFromCamera();
 }
 
+/**
+ * Starts the animation loop for smooth inertial arrow-key camera panning if not already running.
+ */
 function startSmoothCamLoop() {
   if (animFrameId) return;
 
+  /**
+   * Integrates azimuth-aligned arrow-key velocity with damping and pans camera and target together.
+   */
   function updateCamVelocity() {
     const controls = state.controls;
     const instance = state.instance;

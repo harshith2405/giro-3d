@@ -13,15 +13,19 @@ import { showUnifiedInfoPanel, openUniversalSaveModal, syncFolderDropdowns } fro
 import { resetRoiState } from "./roiState.js";
 import { clearAllLeftPanelState } from "../services/clearState.js";
 
-/** Calculate 3D perimeter, reference elevation, 2D area (Shoelace), and Cut/Fill volumes (1m grid) */
-export function calculateVolumeMetrics() {
-  const map = state.map;
-  if (!map || state.volumePoints.length < 3) return;
-
+/**
+ * Compute 3D perimeter, 2D Shoelace area, mean boundary reference elevation,
+ * and 1 m grid-sampled cut/fill/net volumes for a polygon with optional holes.
+ * @param {Array<{x: number, y: number}>} coords - Outer ring vertices in map coordinates.
+ * @param {Array<Array<{x: number, y: number}>>} holes - Inner exclusion ring arrays.
+ * @param {function(number, number): number} elevationAt - Terrain elevation sampler at (x, y).
+ * @returns {{referenceElevation: number, cutVolume: number, fillVolume: number, netVolume: number, perimeter: number, area2D: number}} Volume metrics.
+ */
+function polygonVolumeMetrics(coords, holes, elevationAt) {
   // 1. Calculate 3D Perimeter and Average Reference Elevation
   let perimeter = 0;
   let sumElevation = 0;
-  const coords = state.volumePoints.map(p => p.coord);
+
 
   for (let i = 0; i < coords.length; i++) {
     const p1 = coords[i];
@@ -29,11 +33,9 @@ export function calculateVolumeMetrics() {
     const dx = p2.x - p1.x;
     const dy = p2.y - p1.y;
 
-    const sample1 = map.getElevationFast(p1.x, p1.y);
-    const z1 = sample1 ? sample1.elevation : 0;
+    const z1 = elevationAt(p1.x, p1.y);
 
-    const sample2 = map.getElevationFast(p2.x, p2.y);
-    const z2 = sample2 ? sample2.elevation : 0;
+    const z2 = elevationAt(p2.x, p2.y);
 
     const dz = z2 - z1;
     perimeter += Math.sqrt(dx * dx + dy * dy + dz * dz);
@@ -66,6 +68,13 @@ export function calculateVolumeMetrics() {
   let cutVolume = 0;
   let fillVolume = 0;
 
+  /**
+   * Ray-cast test checking whether `(px, py)` lies inside `poly`.
+   * @param {number} px - Sample X coordinate.
+   * @param {number} py - Sample Y coordinate.
+   * @param {Array<{x: number, y: number}>} poly - Ring vertices.
+   * @returns {boolean} True when the point is inside the ring.
+   */
   function pointInPolygon(px, py, poly) {
     let isInside = false;
     for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
@@ -79,9 +88,8 @@ export function calculateVolumeMetrics() {
 
   for (let x = minX; x <= maxX; x += gridStep) {
     for (let y = minY; y <= maxY; y += gridStep) {
-      if (pointInPolygon(x, y, coords)) {
-        const sample = map.getElevationFast(x, y);
-        const z = sample ? sample.elevation : 0;
+      if (pointInPolygon(x, y, coords) && !holes.some(ring => pointInPolygon(x, y, ring))) {
+        const z = elevationAt(x, y);
         const diff = z - referenceElevation;
 
         if (diff > 0) {
@@ -94,6 +102,43 @@ export function calculateVolumeMetrics() {
   }
 
   const netVolume = cutVolume - fillVolume;
+
+  return { referenceElevation, cutVolume, fillVolume, netVolume, perimeter, area2D };
+}
+
+/**
+ * Compute reference elevation and cut/fill volumes for a multi-select ground zone.
+ * Strips duplicate closing vertices and throws on non-finite elevation samples to prevent bogus results on unloaded terrain tiles.
+ * @param {{points: Array<{x: number, y: number}>, holes?: Array<Array<{x: number, y: number}>>}} zone - Ground zone boundary and holes.
+ * @returns {{referenceElevation: number, cutVolume: number, fillVolume: number}} Reference elevation and cut/fill volumes.
+ */
+export function primaryGroundVolume(zone) {
+  const coords = [...zone.points];
+  const first = coords[0];
+  const last = coords.at(-1);
+  if (first && last && first.x === last.x && first.y === last.y) coords.pop();
+  if (coords.length < 3) throw new Error("Select a Primary area with a valid boundary.");
+  const result = polygonVolumeMetrics(coords, zone.holes || [], (x, y) => {
+    const z = state.map?.getElevationFast(x, y)?.elevation;
+    if (!Number.isFinite(z)) throw new Error("Wait for the current terrain to load across the entire area, then retry.");
+    return z;
+  });
+  const { referenceElevation, cutVolume, fillVolume } = result;
+  return { referenceElevation, cutVolume, fillVolume };
+}
+
+/**
+ * Calculate volume metrics for `state.volumePoints` and update the mini UI and unified info panel.
+ * @returns {void}
+ */
+export function calculateVolumeMetrics() {
+  const map = state.map;
+  if (!map || state.volumePoints.length < 3) return;
+
+  const coords = state.volumePoints.map(p => p.coord);
+  const { area2D, perimeter, cutVolume, fillVolume, netVolume } = polygonVolumeMetrics(
+    coords, [], (x, y) => map.getElevationFast(x, y)?.elevation ?? 0
+  );
 
   // 4. Update UI
   const areaEl = document.getElementById("volMiniArea");
@@ -115,7 +160,11 @@ export function calculateVolumeMetrics() {
   showUnifiedInfoPanel("VOLUME", "VOLUME ANALYSIS", { area2D, perimeter, cutVolume, fillVolume, netVolume, coords });
 }
 
-/** Update the volume SVG overlay on map */
+/**
+ * Project active and secondary KML volume polygons onto the HUD SVG overlay.
+ * Hides the overlay during multi-select volume mode and skips behind-camera vertices (`isBehind` or `z > 1`) to avoid SVG wraparound.
+ * @returns {void}
+ */
 export function updateVolumeSvg() {
   const volumeSvg = document.getElementById("volumeSvg");
   const volumePolygonHalo = document.getElementById("volumePolygonHalo");
@@ -219,6 +268,10 @@ export function updateVolumeSvg() {
   }
 }
 
+/**
+ * Clear multi-polygon KML state, accordion cards, and secondary SVG overlays.
+ * @returns {void}
+ */
 export function resetMultiVolumeState() {
   state.multiKmlPolygons = [];
   state.activeKmlPolyIndex = 0;
@@ -234,6 +287,10 @@ export function resetMultiVolumeState() {
   if (secondaryGroup) secondaryGroup.innerHTML = "";
 }
 
+/**
+ * Reset the uploaded KML badge, file input value, and multi-volume state.
+ * @returns {void}
+ */
 export function resetVolumeKmlBadge() {
   state.uploadedVolumeFileName = "";
   resetMultiVolumeState();
@@ -243,6 +300,10 @@ export function resetVolumeKmlBadge() {
   if (volumeKmlUpload) volumeKmlUpload.value = "";
 }
 
+/**
+ * Sync multi-volume toolbar buttons, selection counters, and accordion card styles with `state.isMultiSaveMode`.
+ * @returns {void}
+ */
 export function renderMultiVolumeUIState() {
   const hintBanner = document.getElementById("multiVolSelectHintBanner");
   const selectActions = document.getElementById("multiVolSelectActions");
@@ -309,6 +370,12 @@ export function renderMultiVolumeUIState() {
   });
 }
 
+/**
+ * Expand or collapse a multi-KML polygon card and optionally fly the camera to it.
+ * @param {number} idx - Index in `state.multiKmlPolygons`.
+ * @param {boolean} [forceFly=false] - Force expansion and camera focus even if already expanded.
+ * @returns {void}
+ */
 export function toggleKmlPolygonAccordion(idx, forceFly = false) {
   if (!state.multiKmlPolygons || !state.multiKmlPolygons[idx]) return;
 
@@ -330,6 +397,13 @@ export function toggleKmlPolygonAccordion(idx, forceFly = false) {
   }
 }
 
+/**
+ * Activate a KML polygon by index, update mini metrics, fly top-down, and refresh the SVG overlay.
+ * Re-runs `updateVolumeSvg` inside `requestAnimationFrame` after `updateMatrixWorld(true)` so projections match the moved camera.
+ * @param {number} idx - Index in `state.multiKmlPolygons`.
+ * @param {boolean} [flyTo=true] - Whether to frame the camera top-down over the polygon.
+ * @returns {void}
+ */
 export function selectKmlPolygon(idx, flyTo = true) {
   if (!state.multiKmlPolygons || !state.multiKmlPolygons[idx]) return;
   state.activeKmlPolyIndex = idx;
@@ -363,6 +437,10 @@ export function selectKmlPolygon(idx, flyTo = true) {
   });
 }
 
+/**
+ * Build interactive accordion cards for all loaded KML volume polygons and wire selection/rename handlers.
+ * @returns {void}
+ */
 export function buildMultiVolumeAccordion() {
   const accordionContainer = document.getElementById("multiVolumeAccordionContainer");
   const singleContainer = document.getElementById("singleVolumeMetricsContainer");
@@ -475,6 +553,12 @@ export function buildMultiVolumeAccordion() {
   renderMultiVolumeUIState();
 }
 
+/**
+ * Parse a KML `<coordinates>` string into map-space `{x, y}` points.
+ * Reprojects WGS84 lon/lat pairs to `EPSG:3395` while passing projected coordinates through, and drops duplicate closing points (<0.05 m).
+ * @param {string} coordsStr - Whitespace-separated `lon,lat[,alt]` tuples.
+ * @returns {Array<{x: number, y: number}> | null} Ring vertices, or `null` if fewer than 3 valid points.
+ */
 export function parseKmlCoordinatesString(coordsStr) {
   if (!coordsStr) return null;
   const pointStrings = coordsStr.trim().split(/\s+/);
@@ -508,6 +592,12 @@ export function parseKmlCoordinatesString(coordsStr) {
   return pts.length >= 3 ? pts : null;
 }
 
+/**
+ * Extract named polygon coordinate rings from a parsed KML XML document.
+ * Falls back from `Placemark > Polygon` to standalone `Polygon` and bare `LinearRing` elements for KMLs without `Placemark` wrappers.
+ * @param {Document} xmlDoc - Parsed KML DOM document.
+ * @returns {Array<{name: string, coords: Array<{x: number, y: number}>}>} Extracted polygons.
+ */
 export function extractAllPolygonsFromKml(xmlDoc) {
   const list = [];
 
@@ -573,6 +663,12 @@ export function extractAllPolygonsFromKml(xmlDoc) {
   return list;
 }
 
+/**
+ * Sample terrain elevations and compute 3D draped points, bounding center, and formatted volume metrics for one KML polygon.
+ * @param {Array<{x: number, y: number}>} coords - Polygon outer ring vertices in map coordinates.
+ * @param {string} name - Display name for the area.
+ * @returns {object} Polygon entry containing `volumePoints`, bounds, `center`, and formatted `metrics`.
+ */
 export function computeSinglePolygonVolumeData(coords, name) {
   const map = state.map;
   let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
@@ -631,6 +727,13 @@ export function computeSinglePolygonVolumeData(coords, name) {
   let cutVolume = 0;
   let fillVolume = 0;
 
+  /**
+   * Ray-cast test checking whether `(px, py)` lies inside `poly`.
+   * @param {number} px - Sample X coordinate.
+   * @param {number} py - Sample Y coordinate.
+   * @param {Array<{x: number, y: number}>} poly - Ring vertices.
+   * @returns {boolean} True when the point is inside the ring.
+   */
   function pointInPoly(px, py, poly) {
     let isInside = false;
     for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
@@ -683,6 +786,12 @@ export function computeSinglePolygonVolumeData(coords, name) {
   };
 }
 
+/**
+ * Read, parse, and compute volumes for an uploaded `.kml` or `.xml` boundary file.
+ * Clears `volumeKmlUpload.value` after scheduling the read so re-selecting the same file still fires `change`.
+ * @param {File} file - User-selected KML/XML file.
+ * @returns {Promise<void>}
+ */
 export async function processVolumeKmlFile(file) {
   if (!file) return;
   if (!file.name.toLowerCase().endsWith(".kml") && !file.name.toLowerCase().endsWith(".xml")) {
@@ -799,7 +908,11 @@ export async function processVolumeKmlFile(file) {
   if (volumeKmlUpload) volumeKmlUpload.value = "";
 }
 
-/** Initialize Volume Analysis Tool UI bindings */
+/**
+ * Bind Volume Analysis toolbar buttons, KML drag-and-drop/upload inputs, multi-save controls, and `window` hooks.
+ * Temporarily zeros `minPolarAngle`/`maxPolarAngle` during `controls.update()` on draw start to snap top-down without locking tilt.
+ * @returns {void}
+ */
 export function initVolumeUI() {
   const btnDrawVolume = document.getElementById("btnDrawVolume");
   const btnDrawVolumeText = document.getElementById("btnDrawVolumeText");
@@ -927,6 +1040,7 @@ export function initVolumeUI() {
     state.volumeMousePoint = null;
     updateVolumeSvg();
     calculateVolumeMetrics();
+    document.dispatchEvent(new CustomEvent("workspace-finished", { detail: "Volume" }));
   });
 
   // Multi-Save Mode Toggles

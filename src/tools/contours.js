@@ -6,7 +6,11 @@ import { state } from "../core/state.js";
 
 let contoursEnabled = false;
 
-/** Push the current contour settings onto the Giro3D map */
+/**
+ * Applies current contour interval, color, width, and opacity inputs to `state.map.contourLines`.
+ * Clamps opacity to `(0.01, 0.99)` to avoid Giro3D shader edge-case artifacts at 0 or 1.
+ * @returns {void}
+ */
 export function applyContours() {
   const map = state.map;
   if (!map) return;
@@ -38,7 +42,10 @@ export function applyContours() {
   }
 }
 
-/** Regenerate contours, showing a loading indicator while processing */
+/**
+ * Regenerates map contours while briefly displaying `#contourLoading` so the UI paints before updating.
+ * @returns {void}
+ */
 export function regenerateContours() {
   const contourLoading = document.getElementById("contourLoading");
   if (contoursEnabled) {
@@ -55,7 +62,12 @@ export function regenerateContours() {
   }
 }
 
-/** Marching Squares isocontour polyline extraction across terrain elevation mesh */
+/**
+ * Extracts 3D contour line segments across the terrain extent using Marching Squares on a 100x100 grid.
+ * @param {number} [minorStep=2] - Elevation interval (meters) between minor contour levels.
+ * @param {number} [majorStep=10] - Elevation interval (meters) designating major contour levels.
+ * @returns {Array<{ elevation: number, isMajor: boolean, segments: Array<Array<Array<number>>> }>} Extracted contour levels and segments.
+ */
 export function extractContourPolylines(minorStep = 2, majorStep = 10) {
   const map = state.map;
   if (!map) return [];
@@ -153,7 +165,10 @@ export function extractContourPolylines(minorStep = 2, majorStep = 10) {
   return contours;
 }
 
-/** Download 3D AutoCAD DXF contour file */
+/**
+ * Exports extracted 3D contour lines as an AutoCAD DXF file with major/minor layers and downloads it.
+ * @returns {void}
+ */
 export function downloadContoursDxf() {
   const statusEl = document.getElementById("contourExportStatus");
   if (statusEl) { statusEl.classList.remove("hidden"); statusEl.textContent = "Generating 3D CAD DXF file..."; }
@@ -208,7 +223,10 @@ export function downloadContoursDxf() {
   }, 60);
 }
 
-/** Download contours as GeoJSON lines with elevation properties */
+/**
+ * Exports extracted 3D contour segments as a GeoJSON FeatureCollection and triggers a file download.
+ * @returns {void}
+ */
 export function downloadContoursGeoJson() {
   const statusEl = document.getElementById("contourExportStatus");
   if (statusEl) { statusEl.classList.remove("hidden"); statusEl.textContent = "Generating GeoJSON contours..."; }
@@ -272,7 +290,11 @@ export function downloadContoursGeoJson() {
   }, 60);
 }
 
-/** Initialize Contours UI and control bindings */
+/**
+ * Initializes contour panel toggles, presets, style inputs, and export buttons,
+ * and exposes contour control helpers on `window`.
+ * @returns {void}
+ */
 export function initContoursUI() {
   const btnEnableContours = document.getElementById("btnEnableContours");
   const btnDisableContours = document.getElementById("btnDisableContours");

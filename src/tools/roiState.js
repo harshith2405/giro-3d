@@ -5,6 +5,12 @@ import { state } from "../core/state.js";
 
 let roiNoticeTimeout = null;
 
+/**
+ * Displays the ROI workspace notice banner with a 6-second auto-dismiss timer.
+ * @param {string} message - Notice text shown to the user.
+ * @param {Function} [onRestore] - Optional callback invoked when the restore button is clicked.
+ * @returns {void}
+ */
 export function showRoiWorkspaceNotice(message, onRestore) {
   const hud = document.getElementById("roiWorkspaceNoticeHud");
   const textEl = document.getElementById("roiWorkspaceNoticeText");
@@ -31,6 +37,10 @@ export function showRoiWorkspaceNotice(message, onRestore) {
   }, 6000);
 }
 
+/**
+ * Hides the ROI workspace notice banner and cancels any pending auto-dismiss timeout.
+ * @returns {void}
+ */
 export function hideRoiWorkspaceNotice() {
   const hud = document.getElementById("roiWorkspaceNoticeHud");
   if (hud) hud.classList.add("hidden");
@@ -40,14 +50,30 @@ export function hideRoiWorkspaceNotice() {
   }
 }
 
+/**
+ * Compatibility no-op retained after removing the ROI workspace badge pill from the UI.
+ * @param {string} name - Unused ROI workspace label.
+ * @returns {void}
+ */
 export function updateRoiWorkspaceBadge(name) {
   // Pill removed per user preference; function kept for clean no-op compatibility
 }
 
+/**
+ * Compatibility no-op retained after removing the ROI workspace badge pill from the UI.
+ * @returns {void}
+ */
 export function hideRoiWorkspaceBadge() {
   // Pill removed per user preference; function kept for clean no-op compatibility
 }
 
+/**
+ * Tests whether a 2D point lies inside a polygon ring using ray-casting.
+ * @param {number} px - Test point X coordinate.
+ * @param {number} py - Test point Y coordinate.
+ * @param {Array<{ x: number, y: number }>} polyCoords - Ordered polygon vertices.
+ * @returns {boolean} True if the point is inside the polygon.
+ */
 export function isPointInsidePolygonCoords(px, py, polyCoords) {
   let inside = false;
   for (let i = 0, j = polyCoords.length - 1; i < polyCoords.length; j = i++) {
@@ -59,6 +85,12 @@ export function isPointInsidePolygonCoords(px, py, polyCoords) {
   return inside;
 }
 
+/**
+ * Verifies that all vertices of a feature lie inside the active clipped terrain extent and polygon ROI.
+ * Applies a 5 cm (`0.05`) edge tolerance so boundary-snapped vertices are not rejected by float drift.
+ * @param {Array<Object>} rawPoints - Feature vertices (`{ coord }` or `{ x, y }`).
+ * @returns {boolean} True when ROI clipping is inactive or all vertices are within bounds.
+ */
 export function isFeatureInsideActiveRoi(rawPoints) {
   if (!state.isTerrainClippedToRoi || !rawPoints || rawPoints.length === 0) return true;
   const map = state.map;
@@ -102,6 +134,10 @@ export function isFeatureInsideActiveRoi(rawPoints) {
   return true;
 }
 
+/**
+ * Resets interactive ROI selection state, clears ROI overlay/button indicators, and re-enables orbit controls.
+ * @returns {void}
+ */
 export function resetRoiState() {
   state.roiState = "IDLE";
   state.roiDragging = false;

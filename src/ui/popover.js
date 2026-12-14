@@ -1,6 +1,13 @@
 // src/ui/popover.js
 // High-performance floating cards displaying quick metadata when hovering over saved reports and volume list items
 
+/**
+ * Displays and positions the floating quick-info popover beside `targetEl`, clamping within viewport bounds.
+ * @param {HTMLElement} targetEl - Hovered element to anchor the popover against.
+ * @param {string} type - Short badge label shown in the popover header.
+ * @param {string} title - Popover heading text.
+ * @param {Array<{label: string, val: string}>} rows - Key-value metadata rows to display.
+ */
 export function showQuickInfoPopover(targetEl, type, title, rows) {
   const quickInfoPopover = document.getElementById("quickInfoPopover");
   const popoverTitle = document.getElementById("popoverTitle");
@@ -45,6 +52,9 @@ export function showQuickInfoPopover(targetEl, type, title, rows) {
   });
 }
 
+/**
+ * Fades out the quick-info popover and hides it after the 150ms CSS transition completes.
+ */
 export function hideQuickInfoPopover() {
   const quickInfoPopover = document.getElementById("quickInfoPopover");
   if (!quickInfoPopover) return;

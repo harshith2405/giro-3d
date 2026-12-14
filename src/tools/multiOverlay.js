@@ -8,7 +8,15 @@ import { getDrapedPolygon3DPoints, buildProfile3DPointsFromElevations } from "./
 import { showUnifiedInfoPanel } from "../ui/infoPanel.js";
 import { initCharts } from "./profileChart.js";
 
-/** Render clickable glassmorphic badge marker at projected centroid */
+/**
+ * Render a clickable SVG pill badge at projected screen coordinates `(x, y)`.
+ * Ignores `NaN` projections and stops click propagation so badge selection does not trigger map clicks.
+ * @param {string} text - Badge label text.
+ * @param {number} x - Screen X coordinate in pixels.
+ * @param {number} y - Screen Y coordinate in pixels.
+ * @param {boolean} isFocused - Whether to render the active focused highlight style.
+ * @param {Function} [onClick] - Optional click handler for selecting the badge's feature.
+ */
 export function renderMapBadge(text, x, y, isFocused, onClick) {
   const multiBadgesGroup = document.getElementById("multiBadgesGroup");
   if (!multiBadgesGroup || isNaN(x) || isNaN(y)) return;
@@ -55,7 +63,12 @@ export function renderMapBadge(text, x, y, isFocused, onClick) {
   multiBadgesGroup.appendChild(g);
 }
 
-/** Focus a specific feature in multi-select mode and display its metrics in Unified Info Panel */
+/**
+ * Focus a multi-selected volume or profile feature and populate the Unified Info Panel.
+ * Destroys zero-sized `miniChart` instances and defers chart init via `setTimeout` after unhiding the container.
+ * @param {string} id - Unique key in `multiSelectedVolumesMap` or `multiSelectedReportsMap`.
+ * @param {"VOLUME"|"PROFILE"} type - Feature category to inspect.
+ */
 export function focusMultiFeature(id, type) {
   state.activeFocusedFeatureId = id;
   if (type === "VOLUME") {
@@ -154,7 +167,10 @@ export function focusMultiFeature(id, type) {
   updateMultiOverlaySvg();
 }
 
-/** Redraw multi-selected volume and path profile overlays onto the map */
+/**
+ * Redraw SVG overlays, start/end markers, and centroid badges for all multi-selected volumes and profiles.
+ * Caches draped 3D profile points (`+0.35` m offset) and filters vertices with `screenP.z <= 1` behind the camera.
+ */
 export function updateMultiOverlaySvg() {
   const multiPolygonsGroup = document.getElementById("multiPolygonsGroup");
   const multiLinesGroup = document.getElementById("multiLinesGroup");
@@ -298,19 +314,17 @@ export function updateMultiOverlaySvg() {
 
       const isFocused = id === state.activeFocusedFeatureId;
 
-      let sumX = 0, sumY = 0, sumZ = 0;
       const screenPoints = [];
       for (const v of pts3D) {
-        sumX += v.x; sumY += v.y; sumZ += v.z;
         const screenP = projectToScreen(v);
         if (screenP.z <= 1) {
-          screenPoints.push(`${screenP.x.toFixed(1)},${screenP.y.toFixed(1)}`);
+          screenPoints.push(screenP);
         }
       }
 
       if (screenPoints.length < 2) return;
 
-      const ptsAttr = screenPoints.join(" ");
+      const ptsAttr = screenPoints.map(p => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ");
 
       // Halo white line underneath (3.2px)
       const haloLine = document.createElementNS("http://www.w3.org/2000/svg", "polyline");
@@ -371,18 +385,16 @@ export function updateMultiOverlaySvg() {
         multiLinesGroup.appendChild(endCircle);
       }
 
-      const count = pts3D.length;
-      const midWorld = new Vector3(sumX / count, sumY / count, sumZ / count);
-      const projMid = projectToScreen(midWorld);
-
-      if (projMid.z <= 1) {
-        renderMapBadge(item.name || "Profile", projMid.x, projMid.y, isFocused, () => focusMultiFeature(id, "PROFILE"));
-      }
+      const mid = screenPoints[Math.floor(screenPoints.length / 2)];
+      renderMapBadge(item.name || "Profile", mid.x, mid.y, isFocused, () => focusMultiFeature(id, "PROFILE"));
     });
   }
 }
 
-/** Initialize View All switch listeners */
+/**
+ * Bind "View All" toggle switches for saved reports and volumes and expose `window.updateMultiOverlaySvg`.
+ * Syncs folder checkboxes, list selection classes, and multi-select state maps from cached project items.
+ */
 export function initMultiOverlayUI() {
   const toggleViewAllReports = document.getElementById("toggleViewAllReports");
   toggleViewAllReports?.addEventListener("change", (e) => {

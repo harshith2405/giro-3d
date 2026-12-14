@@ -9,16 +9,22 @@ import { state } from "../core/state.js";
 import { getActiveProjectConfig } from "../config/projects.js";
 import { loadProject } from "../core/projectLoader.js";
 import { frameCameraOnExtent } from "../core/camera.js";
-import { getReportsFolder } from "../ui/roleGating.js";
 import { showCustomAlert, showCustomConfirm, showCustomPrompt } from "../ui/dialogs.js";
 import { showQuickInfoPopover, hideQuickInfoPopover } from "../ui/popover.js";
 import { showUnifiedInfoPanel, updateInfoPanelRenameTrigger } from "../ui/infoPanel.js";
-import { deleteFile } from "./api.js";
+import { deleteFile, listSurveyFiles, storageLocation } from "./api.js";
 import { clearAllLeftPanelState } from "./clearState.js";
 import { updateRoiWorkspaceBadge } from "../tools/roiState.js";
 import { updateRoiPolySvg, applyRoiPolyClipping } from "../tools/roi.js";
 
-/** Load a saved Box ROI or Polygon ROI onto the 3D terrain */
+/**
+ * Loads a saved Box or Polygon ROI onto the 3D terrain and opens its info panel.
+ * Appends a timestamp cache-buster with `no-store` to bypass stale S3/Chromium JSON caching after renames.
+ * @param {string} url - Presigned or static URL to the ROI JSON file.
+ * @param {object|null} [fileObj=null] - Optional survey file descriptor carrying `fileName`.
+ * @param {object|null} [preloadedMeta=null] - Pre-fetched ROI metadata to skip a redundant fetch.
+ * @returns {Promise<void>}
+ */
 export async function loadRoiArea(url, fileObj = null, preloadedMeta = null) {
   try {
     clearAllLeftPanelState(true);
@@ -83,7 +89,7 @@ export async function loadRoiArea(url, fileObj = null, preloadedMeta = null) {
       state.measureState = "FINISHED_ROI_POLY";
       updateRoiPolySvg();
 
-      window.currentViewingFeature = {
+      state.currentViewingFeature = window.currentViewingFeature = {
         type: "BOX_ROI",
         name: roiDisplayName,
         file: fileObj || { fileName: url.split("?")[0].split("/").pop() },
@@ -113,7 +119,7 @@ export async function loadRoiArea(url, fileObj = null, preloadedMeta = null) {
       if (roiMetrics) roiMetrics.classList.remove("hidden");
       if (resetROI) resetROI.disabled = false;
 
-      window.currentViewingFeature = {
+      state.currentViewingFeature = window.currentViewingFeature = {
         type: "POLY_ROI",
         name: roiDisplayName,
         file: fileObj || { fileName: url.split("?")[0].split("/").pop() },
@@ -130,7 +136,11 @@ export async function loadRoiArea(url, fileObj = null, preloadedMeta = null) {
   }
 }
 
-/** Fetch saved ROIs from backend API gateway */
+/**
+ * Fetches saved ROI JSON files for the active survey and populates both ROI list containers.
+ * Uses `no-store` and per-file timestamp cache-busters so renamed or deleted ROIs reflect immediately.
+ * @returns {Promise<void>}
+ */
 export async function fetchSavedRois() {
   const featuresListRois = document.getElementById("featuresListRois");
   const leftRoisList = document.getElementById("leftRoisList");
@@ -139,10 +149,7 @@ export async function fetchSavedRois() {
 
   try {
     if (!state.activeProject) return;
-    const apiUrl = `https://zkhfgqgrwj.execute-api.ap-south-2.amazonaws.com/upload-url?projectId=${state.activeProject.folderName}&surveyId=${state.activeProject.surveyId}&type=rois&folder=${encodeURIComponent(getReportsFolder())}`;
-    const response = await fetch(apiUrl, { method: "GET", cache: "no-store" });
-    if (!response.ok) throw new Error("Failed to fetch ROIs");
-    const files = await response.json();
+    const files = await listSurveyFiles("rois", state.activeProject);
     const jsonFiles = files.filter(f => f.fileName.endsWith(".json"));
 
     if (jsonFiles.length === 0) {
@@ -167,6 +174,11 @@ export async function fetchSavedRois() {
     if (leftRoisList) leftRoisList.innerHTML = "";
 
     for (const { file, metadata, niceName } of roiItemsData) {
+      /**
+       * Builds a saved-ROI list row with click-to-load, rename, delete, and quick-info bindings.
+       * Called per target container so both sidebars own independent DOM elements.
+       * @returns {HTMLDivElement}
+       */
       const createRoiItem = () => {
         const item = document.createElement("div");
         item.className = "saved-report-item";
@@ -188,6 +200,9 @@ export async function fetchSavedRois() {
         `;
 
         const infoBtn = item.querySelector(".btn-row-info-trigger");
+        /**
+         * Formats ROI area, perimeter, vertex count, and date into the quick-info popover.
+         */
         const triggerRoiQuickInfo = () => {
           const areaNum = typeof metadata?.area2D === "number" ? metadata.area2D : (parseFloat(String(metadata?.area2D || metadata?.area || 0).replace(/[^0-9.-]/g, "")) || 0);
           const perimNum = typeof metadata?.perimeter === "number" ? metadata.perimeter : (parseFloat(String(metadata?.perimeter || 0).replace(/[^0-9.-]/g, "")) || 0);
@@ -232,7 +247,7 @@ export async function fetchSavedRois() {
             const res = await fetch(`https://zkhfgqgrwj.execute-api.ap-south-2.amazonaws.com/upload-url`, {
               method: "POST",
               headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ projectId: state.activeProject.folderName, surveyId: state.activeProject.surveyId, type: "rois", fileName: file.fileName, folder: getReportsFolder() })
+              body: JSON.stringify({ projectId: state.activeProject.folderName, surveyId: state.activeProject.surveyId, type: "rois", fileName: file.fileName, ...storageLocation(file.fileName) })
             });
             if (res.ok) {
               const { uploadUrl } = await res.json();
@@ -241,6 +256,7 @@ export async function fetchSavedRois() {
               }
             }
             fetchSavedRois();
+            document.dispatchEvent(new Event("workspace-sync"));
           } catch (err) {
             console.error("Rename ROI error:", err);
             await showCustomAlert("Failed to rename ROI: " + err.message, "Error", "error");
@@ -256,6 +272,7 @@ export async function fetchSavedRois() {
               delBtn.disabled = true;
               await deleteFile("rois", file.fileName);
               fetchSavedRois();
+              document.dispatchEvent(new Event("workspace-sync"));
             } catch (err) {
               console.error("Delete ROI error:", err);
               await showCustomAlert("Failed to delete ROI: " + err.message, "Error", "error");
@@ -275,7 +292,10 @@ export async function fetchSavedRois() {
   }
 }
 
-/** Toggle ROIs Manage / Edit Mode */
+/**
+ * Toggles edit/manage mode for saved ROIs, showing or hiding per-row rename and delete controls.
+ * @param {boolean} [enable=!state.isRoisEditMode] - Explicit edit-mode state; toggles current state if omitted.
+ */
 export function toggleRoisEditMode(enable = !state.isRoisEditMode) {
   state.isRoisEditMode = enable;
   const btnManageRois = document.getElementById("btnManageRois");
@@ -289,7 +309,9 @@ export function toggleRoisEditMode(enable = !state.isRoisEditMode) {
   });
 }
 
-/** Initialize Saved ROIs UI bindings */
+/**
+ * Binds saved-ROIs UI controls and exposes ROI helpers on `window` for legacy/inline callers.
+ */
 export function initSavedRoisUI() {
   document.getElementById("btnManageRois")?.addEventListener("click", (e) => {
     e.stopPropagation();

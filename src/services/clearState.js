@@ -6,7 +6,8 @@ import { hideRoiWorkspaceBadge, hideRoiWorkspaceNotice, resetRoiState } from "..
 import { getActiveProjectConfig } from "../config/projects.js";
 
 /**
- * Restores full unclipped terrain view if currently restricted by a bounding box or polygon ROI.
+ * Restores the full unclipped terrain view if currently restricted by a bounding box or polygon ROI.
+ * Resets clipping planes, hides ROI/volume overlays, and reloads the active project.
  */
 export function restoreFullMapIfClipped() {
   hideRoiWorkspaceBadge();
@@ -52,10 +53,12 @@ export function restoreFullMapIfClipped() {
 }
 
 /**
- * Left Panel Exclusive State: only one feature can be active at a time.
- * Clears measurements, drawn volumes, points, and active selections.
+ * Enforces Left Panel Exclusive State so only one drawing/viewing feature is active at a time.
+ * Clears measurements, volumes, points, overlay selections, and optionally restores unclipped terrain.
+ * @param {boolean} [skipRestoreMap=true] - Defaults to `true` so switching tools preserves active ROI clipping unless explicitly cleared.
  */
 export function clearAllLeftPanelState(skipRestoreMap = true) {
+  document.dispatchEvent(new Event("workspace-cancel"));
   // 1. Clear Profile/Line & Distance Measurements
   const btnClearProfile = document.getElementById('btnClearProfile');
   if (btnClearProfile) {

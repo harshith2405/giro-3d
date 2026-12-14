@@ -4,12 +4,18 @@
 import { state } from "../core/state.js";
 import { showCustomAlert, showCustomConfirm, showCustomPrompt } from "./dialogs.js";
 import { getReportsFolder } from "./roleGating.js";
-import { API_BASE, deleteFile } from "../services/api.js";
+import { storageLocation, API_BASE, deleteFile, uploadToStorage } from "../services/api.js";
 import { exportZoneToKml, exportZoneToPdf, flyToIbmZone, renameIbmZone, updateIbmZonesSvg } from "../tools/zoneDetection.js";
 
 let isInlineTitleEditing = false;
 let originalInlineTitleName = "";
 
+/**
+ * Registers a profile folder in session/known state and optionally refreshes folder dropdowns.
+ * @param {string} folderName - Folder name to register.
+ * @param {boolean} [autoSync=true] - Whether to sync the folder dropdowns immediately.
+ * @param {string|null} [selectTarget=null] - Folder name to preselect after syncing.
+ */
 export function addKnownProfileFolder(folderName, autoSync = true, selectTarget = null) {
   if (!folderName || typeof folderName !== "string") return;
   const trimmed = folderName.trim();
@@ -19,6 +25,12 @@ export function addKnownProfileFolder(folderName, autoSync = true, selectTarget 
   if (autoSync) syncFolderDropdowns("PROFILE", selectTarget || trimmed);
 }
 
+/**
+ * Registers a volume folder in session/known state and optionally refreshes folder dropdowns.
+ * @param {string} folderName - Folder name to register.
+ * @param {boolean} [autoSync=true] - Whether to sync the folder dropdowns immediately.
+ * @param {string|null} [selectTarget=null] - Folder name to preselect after syncing.
+ */
 export function addKnownVolumeFolder(folderName, autoSync = true, selectTarget = null) {
   if (!folderName || typeof folderName !== "string") return;
   const trimmed = folderName.trim();
@@ -28,10 +40,22 @@ export function addKnownVolumeFolder(folderName, autoSync = true, selectTarget =
   if (autoSync) syncFolderDropdowns("VOLUME", selectTarget || trimmed);
 }
 
+/**
+ * Alias for `addKnownVolumeFolder` retained for legacy callers.
+ * @param {string} folderName - Folder name to register.
+ * @param {boolean} [autoSync=true] - Whether to sync the folder dropdowns immediately.
+ * @param {string|null} [selectTarget=null] - Folder name to preselect after syncing.
+ */
 export function addKnownFolder(folderName, autoSync = true, selectTarget = null) {
   addKnownVolumeFolder(folderName, autoSync, selectTarget);
 }
 
+/**
+ * Rebuilds save-modal and volume folder `<select>` dropdowns from known folder sets.
+ * Preserves the caller's target or current selection when it still exists in the set.
+ * @param {string|null} [toolType=null] - Tool context ("PROFILE" or "VOLUME"); defaults to active tool.
+ * @param {string|null} [selectedFolder=null] - Explicit folder name to select after repopulating.
+ */
 export function syncFolderDropdowns(toolType = null, selectedFolder = null) {
   const targetTool = toolType || state.activeInfoTool || "PROFILE";
   const select = document.getElementById("universalSaveFolder");
@@ -126,6 +150,10 @@ export function syncFolderDropdowns(toolType = null, selectedFolder = null) {
 // Window attachment for backward compatibility
 window.syncFolderDropdowns = syncFolderDropdowns;
 
+/**
+ * Opens the universal save modal configured for the active tool's badge, metrics preview, and folder visibility.
+ * Hides the name input for multi-volume/KML polygon saves and hides folder selection for ROIs and points.
+ */
 export function openUniversalSaveModal() {
   const universalSaveModal = document.getElementById("universalSaveModal");
   const universalSaveName = document.getElementById("universalSaveName");
@@ -190,7 +218,7 @@ export function openUniversalSaveModal() {
 
   const folderGroup = document.getElementById("universalSaveFolderGroup");
   if (folderGroup) {
-    if (state.activeInfoTool === "BOX_ROI" || state.activeInfoTool === "POLY_ROI") {
+    if (state.activeInfoTool === "BOX_ROI" || state.activeInfoTool === "POLY_ROI" || state.activeInfoTool === "POINT") {
       folderGroup.style.display = "none";
       if (universalSaveFolder) universalSaveFolder.value = "";
     } else {
@@ -201,11 +229,22 @@ export function openUniversalSaveModal() {
   syncFolderDropdowns(state.activeInfoTool);
 }
 
+/**
+ * Hides the universal save modal.
+ */
 export function closeUniversalSaveModal() {
   const universalSaveModal = document.getElementById("universalSaveModal");
   if (universalSaveModal) universalSaveModal.classList.add("hidden");
 }
 
+/**
+ * Displays the unified info panel for a specific tool viewport and populates its summary metrics.
+ * Destroys zero-width mini charts and defers Chart.js resize so hidden-container sizing resolves cleanly.
+ * @param {string} toolType - Tool identifier (e.g. "PROFILE", "VOLUME", "BOX_ROI", "IBM_ZONE").
+ * @param {string} headerText - Title displayed in the panel header.
+ * @param {object|null} data - Tool payload or metrics object used to populate the viewport.
+ * @param {boolean} [isSavedView=false] - True when inspecting a saved item, hiding save action buttons.
+ */
 export function showUnifiedInfoPanel(toolType, headerText, data, isSavedView = false) {
   state.activeInfoTool = toolType;
   state.activeToolSaveData = data;
@@ -243,6 +282,13 @@ export function showUnifiedInfoPanel(toolType, headerText, data, isSavedView = f
     if (renameCont) renameCont.classList.add("hidden");
   }
 
+  document.getElementById("wsInfo")?.classList.toggle("hidden", toolType !== "WORKSPACE");
+  const workbenchRoi = document.getElementById("wsFileRoi");
+  workbenchRoi?.classList.toggle("hidden", toolType !== "BOX_ROI" && toolType !== "POLY_ROI");
+  if (workbenchRoi) {
+    workbenchRoi.dataset.saved = String(isSavedView);
+    workbenchRoi.textContent = isSavedView ? "Add ROI to Workbench" : "Save ROI to Workbench";
+  }
   // Hide all viewports first
   [infoViewProfile, infoViewVolume, infoViewBoxRoi, infoViewPolyRoi, infoViewPoint, infoViewGrid, infoViewHeatmap, infoViewContour, infoViewIbmZone].forEach(el => el?.classList.add("hidden"));
 
@@ -326,7 +372,7 @@ export function showUnifiedInfoPanel(toolType, headerText, data, isSavedView = f
         typeBadge.textContent = isCut ? "CUT (STOCKPILE / DUMP)" : "FILL (PIT VOID / BENCH)";
         typeBadge.style.background = isCut ? "#7c3aed" : "#dc2626";
       }
-      if (currSurveyEl) currSurveyEl.textContent = data.currentSurvey || state.activeProject?.displayName || "October 2026";
+      if (currSurveyEl) currSurveyEl.textContent = data.currentSurvey || state.activeProject?.displayName || "November 2026";
       if (pastSurveyEl) pastSurveyEl.textContent = data.pastSurvey || "Previous Survey";
       if (volEl) {
         const sign = isCut ? "+" : "-";
@@ -354,6 +400,10 @@ export function showUnifiedInfoPanel(toolType, headerText, data, isSavedView = f
   if (unifiedInfoPanel) unifiedInfoPanel.classList.remove("hidden");
 }
 
+/**
+ * Enables the inline rename trigger and seeds the rename input for the currently viewed saved feature.
+ * @param {string} featureName - Current display name of the saved feature.
+ */
 export function updateInfoPanelRenameTrigger(featureName) {
   const unifiedInfoTitle = document.getElementById("unifiedInfoTitle");
   const btnInfoRenameTitle = document.getElementById("btnInfoRenameTitle");
@@ -377,6 +427,9 @@ export function updateInfoPanelRenameTrigger(featureName) {
   originalInlineTitleName = (featureName || "").trim();
 }
 
+/**
+ * Reveals and focuses the inline title edit input for the currently viewed saved feature.
+ */
 export function startInlineTitleEdit() {
   const infoInlineRenameContainer = document.getElementById("infoInlineRenameContainer");
   const infoInlineRenameInput = document.getElementById("infoInlineRenameInput");
@@ -389,6 +442,9 @@ export function startInlineTitleEdit() {
   infoInlineRenameInput.select();
 }
 
+/**
+ * Cancels inline title editing, hides the input container, and restores the original name.
+ */
 export function cancelInlineTitleEdit() {
   const infoInlineRenameContainer = document.getElementById("infoInlineRenameContainer");
   const infoInlineRenameInput = document.getElementById("infoInlineRenameInput");
@@ -397,6 +453,11 @@ export function cancelInlineTitleEdit() {
   isInlineTitleEditing = false;
 }
 
+/**
+ * Persists a renamed saved feature by updating its JSON metadata in storage and refreshing lists.
+ * Uses a timestamp query param and `cache: 'no-store'` to avoid overwriting with stale cached metadata.
+ * @returns {Promise<void>}
+ */
 export async function handleInfoPanelRename() {
   const infoInlineRenameInput = document.getElementById("infoInlineRenameInput");
   const btnInfoRenameSave = document.getElementById("btnInfoRenameSave");
@@ -443,7 +504,7 @@ export async function handleInfoPanelRename() {
       const res = await fetch(uploadApiUrl, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ projectId: state.activeProject.folderName, surveyId: state.activeProject.surveyId, type: "reports", fileName: jsonFileName, folder: getReportsFolder() })
+        body: JSON.stringify({ projectId: state.activeProject.folderName, surveyId: state.activeProject.surveyId, type: "reports", fileName: jsonFileName, ...storageLocation(jsonFileName) })
       });
       if (!res.ok) throw new Error("Failed to get upload URL");
       const { uploadUrl } = await res.json();
@@ -457,9 +518,11 @@ export async function handleInfoPanelRename() {
       state.currentViewingFeature.name = newName;
       state.currentViewingFeature.metadata = meta;
       if (currentFolder) state.currentViewingFeature.folder = currentFolder;
+      window.currentViewingFeature = state.currentViewingFeature;
       if (unifiedInfoTitle) unifiedInfoTitle.textContent = `SAVED PATH PROFILE: ${newName.toUpperCase()}`;
       updateInfoPanelRenameTrigger(newName);
       if (typeof window.fetchSavedReports === "function") await window.fetchSavedReports();
+      document.dispatchEvent(new Event("workspace-sync"));
     } else if (type === "VOLUME") {
       const fileName = file?.fileName;
       if (!fileName) throw new Error("Missing volume filename");
@@ -485,7 +548,7 @@ export async function handleInfoPanelRename() {
       const res = await fetch(uploadApiUrl, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ projectId: state.activeProject.folderName, surveyId: state.activeProject.surveyId, type: "volumes", fileName, folder: getReportsFolder() })
+        body: JSON.stringify({ projectId: state.activeProject.folderName, surveyId: state.activeProject.surveyId, type: "volumes", fileName, ...storageLocation(fileName) })
       });
       if (!res.ok) throw new Error("Failed to get upload URL");
       const { uploadUrl } = await res.json();
@@ -499,9 +562,11 @@ export async function handleInfoPanelRename() {
       state.currentViewingFeature.name = newName;
       state.currentViewingFeature.metadata = meta;
       state.currentViewingFeature.folder = currentFolder;
+      window.currentViewingFeature = state.currentViewingFeature;
       if (unifiedInfoTitle) unifiedInfoTitle.textContent = `SAVED VOLUME: ${newName.toUpperCase()}`;
       updateInfoPanelRenameTrigger(newName);
       if (typeof window.fetchSavedVolumes === "function") await window.fetchSavedVolumes();
+      document.dispatchEvent(new Event("workspace-sync"));
     } else if (type === "POLY_ROI" || type === "ROI" || type === "BOX_ROI") {
       const fileName = file?.fileName || jsonFile?.fileName || (file?.url ? file.url.split('?')[0].split('/').pop() : null);
       if (!fileName) throw new Error("Missing ROI filename");
@@ -528,7 +593,7 @@ export async function handleInfoPanelRename() {
       const res = await fetch(uploadApiUrl, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ projectId: state.activeProject.folderName, surveyId: state.activeProject.surveyId, type: "rois", fileName, folder: getReportsFolder() })
+        body: JSON.stringify({ projectId: state.activeProject.folderName, surveyId: state.activeProject.surveyId, type: "rois", fileName, ...storageLocation(fileName) })
       });
       if (!res.ok) throw new Error("Failed to get upload URL");
       const { uploadUrl } = await res.json();
@@ -544,6 +609,7 @@ export async function handleInfoPanelRename() {
       if (unifiedInfoTitle) unifiedInfoTitle.textContent = `SAVED ROI: ${newName.toUpperCase()}`;
       updateInfoPanelRenameTrigger(newName);
       if (typeof window.fetchSavedRois === "function") await window.fetchSavedRois();
+      document.dispatchEvent(new Event("workspace-sync"));
     }
 
     cancelInlineTitleEdit();
@@ -555,6 +621,10 @@ export async function handleInfoPanelRename() {
   }
 }
 
+/**
+ * Initializes all info panel, universal save modal, IBM zone action, and inline rename listeners.
+ * Uses a 180ms blur delay on inline rename so Save/Cancel clicks resolve before prompting on blur.
+ */
 export function initInfoPanelUI() {
   const closeInfoPanelBtn = document.getElementById("closeInfoPanelBtn");
   const unifiedInfoPanel = document.getElementById("unifiedInfoPanel");
@@ -575,6 +645,9 @@ export function initInfoPanelUI() {
     closeUniversalSaveModal();
     state.activeInfoTool = null;
     state.activeToolSaveData = null;
+    state.currentViewingFeature = null;
+    window.currentViewingFeature = null;
+    document.dispatchEvent(new Event("workspace-deselect"));
   });
 
   // Open Save Modal triggers from Viewports
@@ -617,6 +690,9 @@ export function initInfoPanelUI() {
   document.getElementById("btnCancelIbmZoneRename")?.addEventListener("click", () => {
     ibmRenameBox?.classList.add("hidden");
   });
+  /**
+   * Commits a non-empty inline IBM zone title change and closes the rename box.
+   */
   const saveIbmRename = () => {
     if (state.activeInfoTool === "IBM_ZONE" && state.activeToolSaveData && ibmRenameInput) {
       const val = ibmRenameInput.value.trim();
@@ -846,7 +922,7 @@ export function initInfoPanelUI() {
 
             const volRes = await fetch(API_BASE, {
               method: "POST", headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ projectId: state.activeProject.folderName, surveyId: state.activeProject.surveyId, type: "volumes", fileName, folder: getReportsFolder() })
+              body: JSON.stringify({ projectId: state.activeProject.folderName, surveyId: state.activeProject.surveyId, type: "volumes", fileName, ...storageLocation(fileName) })
             });
             if (!volRes.ok) throw new Error(`Failed to get upload URL for "${poly.name}"`);
             const { uploadUrl } = await volRes.json();
@@ -896,7 +972,7 @@ export function initInfoPanelUI() {
 
         const volRes = await fetch(API_BASE, {
           method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ projectId: state.activeProject.folderName, surveyId: state.activeProject.surveyId, type: "volumes", fileName, folder: getReportsFolder() })
+          body: JSON.stringify({ projectId: state.activeProject.folderName, surveyId: state.activeProject.surveyId, type: "volumes", fileName, ...storageLocation(fileName) })
         });
         if (!volRes.ok) throw new Error("Failed to get volume upload URL");
         const { uploadUrl } = await volRes.json();
@@ -971,7 +1047,7 @@ export function initInfoPanelUI() {
         });
         if (!putRes.ok) throw new Error("Failed to upload ROI data");
 
-        state.currentViewingFeature = {
+        state.currentViewingFeature = window.currentViewingFeature = {
           type: state.activeInfoTool,
           name: nameVal,
           file: { fileName },
@@ -979,6 +1055,25 @@ export function initInfoPanelUI() {
         };
 
         if (typeof window.fetchSavedRois === "function") window.fetchSavedRois();
+      } else if (state.activeInfoTool === "POINT") {
+        const ptData = state.activeToolSaveData || {};
+        const pt = state.pointDrawPoint || ptData.point;
+        if (!pt) throw new Error("No point selected on terrain");
+        const id = crypto.randomUUID();
+        const record = {
+          id,
+          kind: "Point",
+          name: nameVal,
+          folder: "Points",
+          timestamp: new Date().toISOString(),
+          isOfficial: !window.isDumpDraw,
+          lon: ptData.lon,
+          lat: ptData.lat,
+          elevation: ptData.z,
+          point: { x: pt.x, y: pt.y, z: pt.z },
+        };
+        await uploadToStorage("points", `drawing-${id}.json`, JSON.stringify(record), "application/json", state.activeProject);
+        document.dispatchEvent(new Event("workspace-sync"));
       }
 
       const savedMsg = (state.activeInfoTool === "PROFILE" || state.activeInfoTool === "VOLUME")

@@ -7,6 +7,7 @@ import { clearAllLeftPanelState } from "../services/clearState.js";
 /**
  * Calculates the width in screen pixels occupied by the left sidebar and flyout.
  * Ensures 3D camera targeting centers the terrain in the visible canvas area.
+ * @returns {number} Horizontal offset in pixels (378 when flyout is open, 58 when collapsed).
  */
 export function getVisibleViewportOffset() {
   const leftPanel = document.getElementById("flyoutPanel");
@@ -16,6 +17,9 @@ export function getVisibleViewportOffset() {
   return leftPx;
 }
 
+/**
+ * Collapses the left flyout panel and clears active styling from sidebar icon buttons.
+ */
 export function closeFlyout() {
   const flyoutPanel = document.getElementById('flyoutPanel');
   const iconBtns = document.querySelectorAll('.left-icon-btn');
@@ -23,6 +27,10 @@ export function closeFlyout() {
   iconBtns.forEach(b => b.classList.remove('active'));
 }
 
+/**
+ * Initializes left sidebar flyout switching, brand logo reload, and feature-section accordions.
+ * Resets transient left-panel tool state on tab switch while keeping clipped ROIs and right-panel overlays.
+ */
 export function initViewportUI() {
   const flyoutPanel = document.getElementById('flyoutPanel');
   const toggleFlyoutPanel = document.getElementById('toggleFlyoutPanel');
@@ -85,26 +93,22 @@ export function initViewportUI() {
   });
 
   // Left Panel Features Accordions
-  const toggleAccordion = (headerId, listId, carrotId) => {
-    const header = document.getElementById(headerId);
-    const list = document.getElementById(listId);
-    const carrot = document.getElementById(carrotId);
-    if (!header || !list || !carrot) return;
+  document.querySelectorAll("#panel-features .ws-card-header").forEach(header => {
+    const disclosure = header.querySelector(".ws-expand-icon");
+    const list = document.getElementById(disclosure.getAttribute("aria-controls"));
+    header.addEventListener("click", e => {
+      if ((e.target.closest("button") && !disclosure.contains(e.target)) || e.target.closest("label, input")) return;
+      const expanding = list.hidden;
+      list.hidden = !expanding;
+      disclosure.setAttribute("aria-expanded", String(expanding));
 
-    header.addEventListener("click", (e) => {
-      if (e.target.closest("button") || e.target.closest("input")) return;
-      const isHidden = list.style.display === "none";
-      list.style.display = isHidden ? "flex" : "none";
-      carrot.style.transform = isHidden ? "rotate(0deg)" : "rotate(-90deg)";
-      carrot.style.transition = "transform 0.2s";
-
-      if (isHidden) {
-        if (headerId === "featuresLinesHeader") {
+      if (expanding) {
+        if (header.id === "featuresLinesHeader") {
           const volumeSvg = document.getElementById("volumeSvg");
           if (volumeSvg) volumeSvg.style.display = "none";
           state.multiSelectedVolumesMap?.clear();
           if (typeof window.updateMultiOverlaySvg === "function") window.updateMultiOverlaySvg();
-        } else if (headerId === "featuresPolygonsHeader") {
+        } else if (header.id === "featuresPolygonsHeader") {
           const measureSvg = document.getElementById("measureSvg");
           if (measureSvg) measureSvg.style.display = "none";
           state.multiSelectedReportsMap?.clear();
@@ -112,10 +116,5 @@ export function initViewportUI() {
         }
       }
     });
-  };
-
-  toggleAccordion("featuresPointsHeader", "featuresListPoints", "featuresPointsCarrot");
-  toggleAccordion("featuresRoisHeader", "featuresListRois", "featuresRoisCarrot");
-  toggleAccordion("featuresLinesHeader", "featuresListLines", "featuresLinesCarrot");
-  toggleAccordion("featuresPolygonsHeader", "featuresListPolygons", "featuresPolygonsCarrot");
+  });
 }

@@ -7,7 +7,11 @@ import { state } from "../core/state.js";
 let isElevationsEnabled = false;
 let elevationGridSpacing = 50;
 
-/** Render screen-space spot elevation text markers across the active terrain */
+/**
+ * Renders screen-space spot elevation text markers into `#elevationsSvg` across the active terrain.
+ * Uses GPU picking on a clamped grid step (`>= 60px`) to avoid stalling frames on dense grids.
+ * @returns {void}
+ */
 export function renderElevations() {
   const elevationsCanvas = document.getElementById("elevationsSvg");
   if (!elevationsCanvas) return;
@@ -39,7 +43,10 @@ export function renderElevations() {
   elevationsCanvas.innerHTML = svgContent;
 }
 
-/** Initialize Elevations Grid UI */
+/**
+ * Initializes Elevations Grid toggle and spacing controls and exposes `renderElevations` on `window`.
+ * @returns {void}
+ */
 export function initElevationsGridUI() {
   const btnEnableElevations = document.getElementById("btnEnableElevations");
   const btnDisableElevations = document.getElementById("btnDisableElevations");

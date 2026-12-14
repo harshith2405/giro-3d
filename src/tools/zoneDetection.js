@@ -1,3 +1,6 @@
+import { currentBoundaryMethod, traceCurrentFeature } from "./currentVolumeBoundary.js";
+import { primaryRasterKey, savePrimaryAreas } from "../services/primaryAreas.js";
+import { groupTouchingPrimaryAreas, growPrimaryCells, inspectPrimaryGrowth, regridPrimaryCore } from "./primaryGrowth.js";
 // src/tools/zoneDetection.js
 // Autonomous Spatial Cut & Fill Zone Extraction, Interactive SVG Vector Overlays, KML & PDF Exporters
 
@@ -6,22 +9,25 @@ import proj4 from "proj4";
 import { state, setLiveGuidance } from "../core/state.js";
 import { projectToScreen, setCameraTopDown } from "../core/camera.js";
 import { getDrapedPolygon3DPoints } from "./drapedMath.js";
-import { showUnifiedInfoPanel } from "../ui/infoPanel.js";
 import { generateSingleZonePDFReport, generateAllZonesSummaryPDFReport } from "../services/miningReport.js";
 
 /**
- * Standard Douglas-Peucker Polyline Simplification Algorithm
- * Simplifies a closed/open polygon ring to eliminate raster staircases.
+ * Simplifies a polyline or polygon ring using Douglas-Peucker to eliminate raster staircases.
+ * @param {Array<{x: number, y: number}>} points - Ordered 2D vertices.
+ * @param {number} tolerance - Maximum perpendicular deviation in coordinate units.
+ * @returns {Array<{x: number, y: number}>} Simplified vertex list.
  */
 function simplifyDouglasPeucker(points, tolerance) {
   if (points.length <= 3) return points;
 
+  /** Computes squared 2D Euclidean distance between two points (avoids sqrt overhead). */
   function getSqDist(p1, p2) {
     const dx = p1.x - p2.x;
     const dy = p1.y - p2.y;
     return dx * dx + dy * dy;
   }
 
+  /** Computes squared perpendicular distance from a point to a 2D line segment. */
   function getSqSegDist(p, p1, p2) {
     let x = p1.x, y = p1.y;
     let dx = p2.x - x, dy = p2.y - y;
@@ -43,6 +49,7 @@ function simplifyDouglasPeucker(points, tolerance) {
 
   const sqTolerance = tolerance * tolerance;
 
+  /** Recursively appends vertices exceeding the squared distance tolerance between endpoints. */
   function simplifyDPStep(pts, first, last, simplified) {
     let maxSqDist = sqTolerance;
     let index = -1;
@@ -70,6 +77,7 @@ function simplifyDouglasPeucker(points, tolerance) {
 
 /**
  * Ray-casting 2D point-in-polygon check in EPSG:3395 geographic coordinates.
+ * Uses an epsilon denominator guard (1e-12) to avoid division by zero on horizontal edges.
  */
 function pointInPolygon2D(x, y, poly) {
   let inside = false;
@@ -134,8 +142,8 @@ function smoothDifferenceGrid(diffs, validMask, W, H) {
 }
 
 /**
- * Splits a huge connected cluster (> 20,000 m²) into distinct operational zones along
- * elevation valleys using Seeded Watershed from prominent heatmap peaks.
+ * Splits a huge connected cluster (> 20,000 m²) into operational zones along elevation valleys
+ * via seeded watershed; enforces 75 m peak spacing so elongated stockpiles stay intact.
  */
 function splitClusterByWatershed(clusterIndices, smoothDiffs, W, H, cellW, cellH, pixelArea, threshold) {
   let minC = W, maxC = 0, minR = H, maxR = 0;
@@ -324,16 +332,20 @@ function extractContoursMarchingSquares(clusterIndices, smoothDiffs, W, H, thres
     }
   }
 
-  // Helper: linear interpolation along grid edge where v1 * v2 <= 0
+  /**
+   * Linearly interpolates a clamped [0.05, 0.95] crossing fraction along a grid edge.
+   * Clamping prevents degenerate zero-length contour segments near grid vertices.
+   */
   const interp = (v1, v2) => {
     const denom = v1 - v2;
     if (Math.abs(denom) < 1e-6) return 0.5;
     return Math.max(0.05, Math.min(0.95, v1 / denom));
   };
 
-  // Quantize edge endpoints to 1/1000 pixel to chain segments reliably
+  /** Quantizes contour coordinates to 1/1000 px keys for reliable segment chaining. */
   const keyOf = (c, r) => `${Math.round(c * 1000)},${Math.round(r * 1000)}`;
   const adj = new Map();
+  /** Registers a directed contour segment in the adjacency map, ignoring zero-length edges. */
   const addSeg = (p1, p2) => {
     const k1 = keyOf(p1.c, p1.r);
     const k2 = keyOf(p2.c, p2.r);
@@ -444,20 +456,173 @@ function extractContoursMarchingSquares(clusterIndices, smoothDiffs, W, H, thres
 }
 
 /**
- * Connected Component Labeling, Watershed Splitting & Marching Squares Extraction:
- * Identifies all Cut (stockpiles/dumps) and Fill (pit voids) zones from the difference raster,
- * splits huge merged regions by heatmap peaks, and extracts smooth sub-pixel contours.
- * 
- * @param {Object} diffHeatmapData - The cached difference raster data.
- * @param {Object} options - Config options: { threshold, minArea, minVolume }
- * @returns {Array<Object>} List of detected zone objects sorted by volume.
+ * Computes volume, area, relief, centroid, and boundary rings for a clustered zone.
+ * Integrates raw elevation diffs rather than smoothed values so volume totals stay exact.
+ * @param {Array<number>} subIndices - Raster cell indices belonging to the cluster.
+ * @param {"cut"|"fill"} type - Zone polarity.
+ * @param {number} threshold - Minimum elevation difference used for contour tracing.
+ * @param {number} minVolume - Minimum cubic meter volume required to keep the zone.
+ * @param {Object} context - Cached raster and smoothed difference context.
+ * @param {number} [minimumHoleArea=300] - Minimum inner hole area (m²) to preserve.
+ * @returns {Object|null} Measured zone object, or null if below minVolume or untraceable.
+ */
+function measureZone(subIndices, type, threshold, minVolume, context, minimumHoleArea = 300) {
+  const { data, smoothDiffs } = context;
+  const { width: W, height: H, bbox, diffs, pastSurveyKey } = data;
+  const [minX, minY, maxX, maxY] = bbox;
+  const cellW = (maxX - minX) / W;
+  const cellH = (maxY - minY) / H;
+  const pixelArea = cellW * cellH;
+  const clusterArea = subIndices.length * pixelArea;
+  let sumVol = 0;
+  let maxRelief = 0;
+  let sumX = 0;
+  let sumY = 0;
+
+  for (let i = 0; i < subIndices.length; i++) {
+    const pIdx = subIndices[i];
+    const absVal = Math.abs(diffs[pIdx]);
+
+    sumVol += absVal * pixelArea;
+    if (absVal > maxRelief) maxRelief = absVal;
+
+    const pR = Math.floor(pIdx / W);
+    const pC = pIdx % W;
+    sumX += minX + (pC + 0.5) * cellW;
+    sumY += maxY - (pR + 0.5) * cellH;
+  }
+
+  if (sumVol < minVolume) return null;
+
+  const rings = traceZoneRings(subIndices, smoothDiffs, W, H, bbox, threshold, minimumHoleArea);
+  if (!rings) return null;
+
+  const centroid = {
+    x: sumX / subIndices.length,
+    y: sumY / subIndices.length
+  };
+
+  return {
+    type,
+    volume: sumVol,
+    netVolume: type === "cut" ? sumVol : -sumVol,
+    area: clusterArea,
+    pixelCount: subIndices.length,
+    maxRelief,
+    meanRelief: sumVol / clusterArea,
+    ...rings,
+    centroid,
+    currentSurvey: state.activeProject?.displayName || "November 2026",
+    pastSurvey: data.pastSurveyName || pastSurveyKey || "Previous Survey"
+  };
+}
+
+/**
+ * Extracts and simplifies geographic outer and inner hole rings from cluster Marching Squares loops.
+ * @param {Array<number>} subIndices - Cluster cell indices.
+ * @param {Float32Array} smoothDiffs - Smoothed elevation difference raster.
+ * @param {number} W - Raster width in pixels.
+ * @param {number} H - Raster height in pixels.
+ * @param {Array<number>} bbox - Geographic bounding box [minX, minY, maxX, maxY].
+ * @param {number} threshold - Elevation difference contour level.
+ * @param {number} minimumHoleArea - Minimum inner hole area (m²) to retain.
+ * @returns {{points: Array<{x: number, y: number}>, holes: Array<Array<{x: number, y: number}>>}|null}
+ */
+function traceZoneRings(subIndices, smoothDiffs, W, H, bbox, threshold, minimumHoleArea) {
+  const [minX, minY, maxX, maxY] = bbox;
+  const cellW = (maxX - minX) / W;
+  const cellH = (maxY - minY) / H;
+  const pixelArea = cellW * cellH;
+  const loops = extractContoursMarchingSquares(subIndices, smoothDiffs, W, H, threshold);
+  if (loops.length === 0) return null;
+
+  /** Computes unsigned shoelace area in raster grid units to distinguish outer ring from holes. */
+  const loopArea = (pts) => {
+    let a = 0;
+    for (let j = 0; j < pts.length; j++) {
+      const nxt = (j + 1) % pts.length;
+      a += pts[j].c * pts[nxt].r - pts[nxt].c * pts[j].r;
+    }
+    return Math.abs(a) * 0.5;
+  };
+
+  loops.sort((a, b) => loopArea(b) - loopArea(a));
+  const outerLoop = loops[0];
+
+  const holeLoops = loops.slice(1).filter(l => loopArea(l) * pixelArea >= minimumHoleArea);
+
+  /** Converts a grid-space loop to a closed, Douglas-Peucker simplified EPSG:3395 ring. */
+  const toGeoRing = (loop) => {
+    const geo = loop.map(p => ({
+      x: minX + p.c * cellW,
+      y: maxY - p.r * cellH
+    }));
+    if (geo.length > 0 && (geo[0].x !== geo[geo.length - 1].x || geo[0].y !== geo[geo.length - 1].y)) {
+      geo.push({ x: geo[0].x, y: geo[0].y });
+    }
+    return simplifyDouglasPeucker(geo, Math.max(0.8, cellW * 0.6));
+  };
+
+  const simplifiedGeoPoints = toGeoRing(outerLoop);
+  if (simplifiedGeoPoints.length < 4) return null;
+
+  const holes = holeLoops.map(toGeoRing).filter(h => h.length >= 4);
+  return { points: simplifiedGeoPoints, holes };
+}
+
+/**
+ * Estimates a current-survey footprint boundary for a primary zone using the active terrain grid.
+ * @param {Object} zone - Target primary zone.
+ * @returns {Object} Proposed current boundary feature data.
+ */
+export function proposePrimaryVolumeBoundary(zone) {
+  const terrain = state.ibmGrowthContext?.data?.currentTerrain;
+  if (!terrain) throw new Error("Load the current survey with Detect Change to estimate a current boundary.");
+  return traceCurrentFeature(terrain, zone);
+}
+
+/**
+ * Regrids saved primary area seed cells onto the current survey difference raster.
+ * Caches coreSource before regridding so coarser temporary overviews do not degrade original seeds.
+ * @param {Object} record - Primary areas record from state.
+ * @param {Object} context - Active raster and smoothed diff context.
+ */
+function alignPrimaryAreas(record, context) {
+  if (!record) return;
+  const raster = primaryRasterKey(context.data);
+  if (record.raster === raster) return;
+  const claimed = new Set();
+  for (const area of record.zones) {
+    for (const zone of area.sourceAreas || [area]) {
+      // Preserve the original seed cells when a temporary overview is coarser.
+      zone.coreSource ??= { raster: record.raster, cells: zone.coreCells };
+      const cells = regridPrimaryCore(zone.coreSource, context.data, zone.type, claimed);
+      const metrics = cells.length && measureZone(cells, zone.type, zone.coreHeight ?? 0, 0, context);
+      zone.coreCells = metrics ? cells : [];
+      if (metrics) {
+        zone.coreMetrics = metrics;
+        for (const cell of cells) claimed.add(cell);
+      }
+      delete zone.reviewedExtensions;
+    }
+    if (area.sourceAreas) area.coreCells = area.sourceAreas.flatMap(zone => zone.coreCells);
+  }
+  record.raster = raster;
+}
+
+/**
+ * Clusters valid difference pixels into Cut/Fill zones, splits large clusters (>2 ha) by watershed,
+ * and updates state.ibmDetectedZones. Uses 3-px border/NoData erosion and 4-connectivity to prevent diagonal merges.
+ * @param {Object|null} [diffHeatmapData=null] - Cached difference raster data, or null to use state cache.
+ * @param {Object} [options={}] - Optional threshold, minArea, and minVolume overrides.
+ * @returns {Array<Object>} Filtered list of detected Cut and Fill zone objects.
  */
 export function detectCutFillZones(diffHeatmapData = null, options = {}) {
   const data = diffHeatmapData || state.cachedDiffHeatmapData;
   if (!data || !data.diffs || !data.validMask) return [];
 
   const { width: W, height: H, bbox, diffs, validMask, pastSurveyKey } = data;
-  const threshold = Math.max(0.1, options.threshold != null ? options.threshold : (state.ibmZoneThreshold != null ? state.ibmZoneThreshold : 1.5));
+  const threshold = Math.max(0, options.threshold != null ? options.threshold : (state.ibmZoneThreshold != null ? state.ibmZoneThreshold : 1.5));
   state.ibmZoneThreshold = threshold;
   const minArea = Math.max(50, options.minArea != null ? options.minArea : 500);
   const minVolume = Math.max(25, options.minVolume != null ? options.minVolume : 250);
@@ -522,6 +687,13 @@ export function detectCutFillZones(diffHeatmapData = null, options = {}) {
 
   // Smooth diffs lightly for clean clustering & contours (raw diffs still used for exact volumes)
   const smoothDiffs = smoothDifferenceGrid(diffs, validMask, W, H);
+  const context = { data, smoothDiffs, mask: erodedMask };
+  state.ibmGrowthContext = context;
+  alignPrimaryAreas(state.ibmPrimaryRecord, context);
+  state.ibmAreaTab = "detected";
+  state.ibmPromotionMessage = "";
+  state.ibmEdgePreview = null;
+  clearIbmZoneInspection();
   const rawZones = [];
 
   // Strict 4-connectivity stops diagonal corner-touching pixels from merging separate zones
@@ -599,81 +771,9 @@ export function detectCutFillZones(diffHeatmapData = null, options = {}) {
         const clusterArea = subIndices.length * pixelArea;
         if (clusterArea < minArea) continue;
 
-        let sumVol = 0;
-        let maxRelief = 0;
-        let sumX = 0;
-        let sumY = 0;
+        const zone = measureZone(subIndices, type, threshold, minVolume, context);
+        if (zone) rawZones.push({ ...zone, coreCells: subIndices });
 
-        for (let i = 0; i < subIndices.length; i++) {
-          const pIdx = subIndices[i];
-          const absVal = Math.abs(diffs[pIdx]);
-
-          sumVol += absVal * pixelArea;
-          if (absVal > maxRelief) maxRelief = absVal;
-
-          const pR = Math.floor(pIdx / W);
-          const pC = pIdx % W;
-          sumX += minX + (pC + 0.5) * cellW;
-          sumY += maxY - (pR + 0.5) * cellH;
-        }
-
-        if (sumVol < minVolume) continue;
-
-        const loops = extractContoursMarchingSquares(subIndices, smoothDiffs, W, H, threshold);
-        if (loops.length === 0) continue;
-
-        const loopArea = (pts) => {
-          let a = 0;
-          for (let j = 0; j < pts.length; j++) {
-            const nxt = (j + 1) % pts.length;
-            a += pts[j].c * pts[nxt].r - pts[nxt].c * pts[j].r;
-          }
-          return Math.abs(a) * 0.5;
-        };
-
-        loops.sort((a, b) => loopArea(b) - loopArea(a));
-        const outerLoop = loops[0];
-
-        // Keep meaningful inner holes (>= 300 m²) so untouched islands stay unshaded
-        const holeLoops = loops.slice(1).filter(l => loopArea(l) * pixelArea >= 300);
-
-        const toGeoRing = (loop) => {
-          const geo = loop.map(p => ({
-            x: minX + p.c * cellW,
-            y: maxY - p.r * cellH
-          }));
-          if (geo.length > 0 && (geo[0].x !== geo[geo.length - 1].x || geo[0].y !== geo[geo.length - 1].y)) {
-            geo.push({ x: geo[0].x, y: geo[0].y });
-          }
-          return simplifyDouglasPeucker(geo, Math.max(0.8, cellW * 0.6));
-        };
-
-        const simplifiedGeoPoints = toGeoRing(outerLoop);
-        if (simplifiedGeoPoints.length < 4) continue;
-
-        const holes = holeLoops
-          .map(toGeoRing)
-          .filter(h => h.length >= 4);
-
-        const centroid = {
-          x: sumX / subIndices.length,
-          y: sumY / subIndices.length
-        };
-
-        rawZones.push({
-          type,
-          volume: sumVol,
-          netVolume: type === "cut" ? sumVol : -sumVol,
-          area: clusterArea,
-          pixelCount: subIndices.length,
-          maxRelief,
-          meanRelief: sumVol / clusterArea,
-          points: simplifiedGeoPoints,
-          holes,
-          centroid,
-          currentSurvey: state.activeProject?.displayName || "October 2026",
-          pastSurvey: data.pastSurveyName || pastSurveyKey || "Previous Survey"
-        });
       }
     }
   }
@@ -709,8 +809,133 @@ export function detectCutFillZones(diffHeatmapData = null, options = {}) {
 }
 
 /**
- * Applies active preset and threshold filters to detected Cut & Fill zones.
- * Updates state.ibmDetectedZones without needing to re-cluster the raster.
+ * Grows committed primary areas to the target edge elevation threshold and prepares extension patch previews.
+ * @param {number} edge - Elevation threshold (m) for outward primary footprint growth.
+ */
+export function previewPrimaryEdges(edge) {
+  const context = state.ibmGrowthContext;
+  const committed = state.ibmPrimaryRecord.zones;
+  const sources = [];
+  const fixed = [];
+  for (const area of committed) {
+    const members = area.sourceAreas || [area];
+    if (members.every(zone => zone.coreCells.length)) sources.push(...members);
+    else fixed.push(area);
+  }
+  if (!sources.length) throw new Error("These saved areas fall outside the usable cells on this terrain grid.");
+  const seeds = sources.concat(fixed.map(zone => ({ ...zone, primary: false })));
+  const grown = growPrimaryCells(seeds, context, edge);
+  const lookAhead = growPrimaryCells(seeds, context, Math.max(0, edge - 0.05));
+  const preview = { edge, sources, committed, fixed, reviews: new Map() };
+  for (const [zone, cells] of grown) {
+    const review = inspectPrimaryGrowth(zone, cells, lookAhead.get(zone), context, edge);
+    for (const patch of review.patches) {
+      patch.included = zone.reviewedExtensions?.edge === edge && zone.reviewedExtensions.anchors.includes(patch.anchor);
+      patch.geometry = measureZone(patch.cells, zone.type, edge, 0, context);
+      if (!patch.geometry) throw new Error("Could not trace an extension of " + zone.title);
+    }
+    preview.reviews.set(zone.id, review);
+  }
+  updateReviewedFootprints(preview);
+  state.ibmEdgePreview = preview;
+}
+
+/**
+ * Merges updated geometry metrics into a zone and clears cached 3D draped rings.
+ * Marks currentVolume.previousFootprint when the footprint rings changed so stale volumes are flagged.
+ */
+function withRefinedFootprint(zone, metrics) {
+  const updated = { ...zone, ...metrics, draped3DPoints: null, draped3DHoles: null };
+  if (JSON.stringify(zone.points) !== JSON.stringify(metrics.points) ||
+      JSON.stringify(zone.holes) !== JSON.stringify(metrics.holes)) {
+    if (zone.currentVolume) updated.currentVolume = { ...zone.currentVolume, previousFootprint: true };
+    delete updated.groundVolume;
+  }
+  return updated;
+}
+
+/**
+ * Recomputes refined primary footprints from accepted patches and merges touching primary areas.
+ * @param {Object} preview - Active primary edge-growth preview state.
+ */
+function updateReviewedFootprints(preview) {
+  const context = state.ibmGrowthContext;
+  const footprints = preview.sources.map(zone => {
+    const review = preview.reviews.get(zone.id);
+    const included = review.patches.filter(patch => patch.included);
+    const cells = review.accepted.concat(...included.map(patch => patch.cells));
+    const metrics = cells.length === zone.coreCells.length ? zone.coreMetrics :
+      measureZone(cells, zone.type, preview.edge, 0, context);
+    if (!metrics) throw new Error("Could not trace the boundary for " + zone.title);
+    const refined = withRefinedFootprint(zone, metrics);
+    refined.reviewedExtensions = { edge: preview.edge, anchors: included.map(patch => patch.anchor) };
+    return { zone: refined, cells };
+  });
+  const groups = groupTouchingPrimaryAreas(footprints, context.data.width);
+  const leaders = new Map();
+  const refinedIds = new Set();
+  const merges = [];
+  const areas = groups.map(group => {
+    const sources = group.map(({ zone }) => zone);
+    const first = sources[0];
+    refinedIds.add(first.id);
+    if (group.length === 1) return first;
+
+    const sameGroup = preview.committed.find(zone => zone.id === first.id &&
+      zone.sourceAreas?.length === sources.length &&
+      zone.sourceAreas.every((source, index) => source.id === sources[index].id));
+    const cells = [...new Set(group.flatMap(footprint => footprint.cells))];
+    const metrics = measureZone(cells, first.type, preview.edge, 0, context, 0);
+    if (!metrics) throw new Error("Could not trace the merged boundary for " + first.title);
+    for (const source of sources) leaders.set(source.id, first.id);
+    if (!sameGroup) merges.push(sources);
+    return {
+      ...withRefinedFootprint(sameGroup || first, metrics),
+      coreCells: [...new Set(sources.flatMap(source => source.coreCells))],
+      sourceAreas: sources
+    };
+  });
+  Object.assign(preview, { areas: areas.concat(preview.fixed), leaders, refinedIds, merges });
+}
+
+/**
+ * Toggles an extension patch on the primary edge preview and rolls back if boundary tracing fails.
+ * @param {Object} zone - Primary zone being reviewed.
+ * @param {number} index - Patch index within the zone's review patches.
+ * @param {boolean} included - Whether to include the patch in the refined footprint.
+ */
+export function togglePrimaryExtension(zone, index, included) {
+  const preview = state.ibmEdgePreview;
+  const patch = preview.reviews.get(zone.id).patches[index];
+  const previous = patch.included;
+  patch.included = included;
+  try {
+    updateReviewedFootprints(preview);
+  } catch (error) {
+    patch.included = previous;
+    throw error;
+  }
+  applyIbmZoneFilters();
+}
+
+/**
+ * Commits reviewed primary edge-growth footprints to state.ibmPrimaryRecord and persists them.
+ */
+export function applyPrimaryEdges() {
+  const preview = state.ibmEdgePreview;
+  if (!preview) return;
+  const record = state.ibmPrimaryRecord;
+  record.zones = preview.areas;
+  record.edge = preview.edge;
+  state.ibmEdgePreview = null;
+  applyIbmZoneFilters();
+  savePrimaryAreas();
+}
+
+/**
+ * Applies active type, preset, area/volume, and sort filters to detected or primary zones.
+ * Updates state.ibmDetectedZones, the SVG overlay, and the sidebar list without re-clustering.
+ * @returns {Array<Object>} Filtered and sorted zone list.
  */
 export function applyIbmZoneFilters() {
   const store = state.ibmAllDetectedZones;
@@ -721,9 +946,23 @@ export function applyIbmZoneFilters() {
     return [];
   }
 
+  const primaryCells = new Map();
+  const record = state.ibmPrimaryRecord;
+  if (record && record.raster === primaryRasterKey(state.ibmGrowthContext.data)) {
+    for (const zone of record.zones) {
+      for (const cell of zone.coreCells) primaryCells.set(cell, zone);
+    }
+  }
+  for (const zone of store.all) {
+    const sharedCell = zone.coreCells.find(cell => primaryCells.has(cell));
+    const primaryZone = primaryCells.get(sharedCell);
+    zone.primary = Boolean(primaryZone);
+    zone.primaryAreaName = primaryZone?.customName;
+  }
+
   const typeFilter = state.ibmZoneFilter || "all"; // "all" | "cut" | "fill"
   const preset = state.ibmZonePreset || "1000m"; // "top5" | "top10" | "1000m" | "2500m" | "all" | "custom"
-  const minArea = state.ibmMinAreaFilter || 1000;
+  const minArea = state.ibmMinAreaFilter ?? 1000;
   const minVol = state.ibmMinVolumeFilter || 500;
 
   let candidatesCut = [...store.cut];
@@ -765,10 +1004,21 @@ export function applyIbmZoneFilters() {
     return b.volume - a.volume;
   });
 
+  if (state.ibmAreaTab === "primary") {
+    const { minArea = 0, minVolume = 0 } = state.ibmPrimaryFilters || {};
+    finalZones = (state.ibmEdgePreview?.areas || state.ibmPrimaryRecord?.zones || []).filter(zone =>
+      zone.area >= minArea && zone.volume >= minVolume
+    );
+    finalZones.sort((a, b) => b.volume - a.volume);
+  }
   state.ibmDetectedZones = finalZones;
 
-  if (state.selectedIbmZone && !finalZones.some(z => z.id === state.selectedIbmZone.id)) {
-    state.selectedIbmZone = null;
+  if (state.selectedIbmZone) {
+    const id = state.selectedIbmZone.id;
+    const leader = state.ibmEdgePreview?.leaders?.get(id) || id;
+    const selected = finalZones.find(zone => zone.id === leader);
+    if (selected) state.selectedIbmZone = selected;
+    else clearIbmZoneInspection();
   }
 
   updateIbmZonesSvg();
@@ -780,8 +1030,8 @@ export function applyIbmZoneFilters() {
 }
 
 /**
- * Renders interactive SVG vector boundaries on the 3D map for all detected zones.
- * Polygons automatically reproject with camera rotation, pan, and zoom.
+ * Renders interactive SVG vector boundaries and collision-free badges for all visible zones.
+ * Forwards wheel events to the WebGL canvas so OrbitControls zoom works over SVG hit targets.
  */
 export function updateIbmZonesSvg() {
   const svg = document.getElementById("ibmZonesSvg");
@@ -803,6 +1053,7 @@ export function updateIbmZonesSvg() {
   const cachedRect = canvas.getBoundingClientRect();
   const filter = state.ibmZoneFilter || "all"; // "all" | "cut" | "fill"
   const selectedId = state.selectedIbmZone?.id || null;
+  const volumeOutlineId = state.ibmCurrentVolumeOutlineId || selectedId;
 
   let svgHtml = "";
   let badgesHtml = "";
@@ -810,8 +1061,9 @@ export function updateIbmZonesSvg() {
 
   for (let zIdx = 0; zIdx < zones.length; zIdx++) {
     const zone = zones[zIdx];
-    if (filter === "cut" && zone.type !== "cut") continue;
-    if (filter === "fill" && zone.type !== "fill") continue;
+    const preview = state.ibmAreaTab === "primary" && state.ibmEdgePreview;
+    if (state.ibmAreaTab !== "primary" && filter === "cut" && zone.type !== "cut") continue;
+    if (state.ibmAreaTab !== "primary" && filter === "fill" && zone.type !== "fill") continue;
 
     // Cache or calculate draped 3D points for outer ring and inner holes
     if (!zone.draped3DPoints) {
@@ -823,6 +1075,7 @@ export function updateIbmZonesSvg() {
 
     let minSX = Infinity, maxSX = -Infinity, minSY = Infinity, maxSY = -Infinity;
 
+    /** Projects a draped 3D ring to an SVG path, skipping vertices behind the camera (z >= 2.0). */
     const projectRingToPath = (ring3D, trackCenter = false) => {
       let cmd = "";
       let count = 0;
@@ -866,7 +1119,7 @@ export function updateIbmZonesSvg() {
     const screenCenterY = Math.max(20, Math.min(cachedRect.height - 20, sumScreenY / visiblePointsCount));
     const polyScreenSpan = Math.max(maxSX - minSX, maxSY - minSY);
 
-    const isSelected = selectedId === zone.id;
+    const isSelected = selectedId === zone.id || zone.checked;
     const isCut = zone.type === "cut";
     const isIsolatedDimmed = Boolean(state.ibmZoneIsolateSelected && selectedId && !isSelected);
 
@@ -886,6 +1139,34 @@ export function updateIbmZonesSvg() {
     const pulseClass = isSelected ? `class="ibm-zone-selected-pulse"` : "";
     const polyOpacity = isIsolatedDimmed ? "0.16" : "1.0";
 
+    if (state.ibmAreaTab === "primary" && !preview && volumeOutlineId === zone.id) {
+      const current = zone.currentVolume;
+      if (current?.boundaryMethod === currentBoundaryMethod && !current.previousFootprint) {
+        const rings = [current.points, ...current.holes];
+        const path = rings.map(ring => projectRingToPath(getDrapedPolygon3DPoints(ring, true))).join(" ");
+        if (current.addedArea > 0) {
+          const basePath = [zone.points, ...(zone.holes || [])]
+            .map(ring => projectRingToPath(getDrapedPolygon3DPoints(ring, true))).join(" ");
+          badgesHtml += `<path d="${path} ${basePath}" fill="#53defa" fill-opacity=".32" fill-rule="evenodd" pointer-events="none"/>`;
+        }
+        badgesHtml += `<path d="${path}" fill="none" stroke="#53defa" stroke-width="3" fill-rule="evenodd" pointer-events="none"/>`;
+      }
+    }
+
+    if (preview && preview.refinedIds?.has(zone.id)) {
+      for (const source of zone.sourceAreas || [zone]) {
+        for (const patch of preview.reviews.get(source.id)?.patches || []) {
+          if (patch.included) continue;
+          const geometry = patch.geometry;
+          patch.drapedRings ??= [geometry.points, ...geometry.holes].map(ring => getDrapedPolygon3DPoints(ring, true));
+          const path = patch.drapedRings.map(ring => projectRingToPath(ring)).join(" ");
+          badgesHtml += `<path d="${path}" fill="#ffbd43" fill-opacity=".46" stroke="#ffb52d" stroke-width="2" fill-rule="evenodd" pointer-events="none"/>`;
+        }
+        const rings = [source.corePoints || source.points, ...(source.coreHoles || source.holes || [])];
+        const corePath = rings.map(ring => projectRingToPath(getDrapedPolygon3DPoints(ring, true))).join(" ");
+        badgesHtml += `<path d="${corePath}" fill="none" stroke="white" stroke-width="2" stroke-dasharray="5 4" pointer-events="none"/>`;
+      }
+    }
     svgHtml += `
       <path
         ${pulseClass}
@@ -906,6 +1187,7 @@ export function updateIbmZonesSvg() {
     if (!isSelected && polyScreenSpan < 22) continue;
 
     // Collect badge candidate for collision-aware placement
+    /** Formats a volume in cubic meters into a compact badge string (M, k, or integer). */
     const fmtCompactVol = (v) => {
       if (v >= 1000000) return `${(v / 1000000).toFixed(1)}M`;
       if (v >= 1000) return `${(v / 1000).toFixed(1)}k`;
@@ -974,7 +1256,7 @@ export function updateIbmZonesSvg() {
     badgesHtml += `
       <g class="ibm-zone-badge" data-zone-id="${c.zone.id}" transform="translate(${c.screenCenterX.toFixed(1)}, ${c.screenCenterY.toFixed(1)}) scale(${badgeScale})" opacity="${badgeOpacity}" style="cursor: pointer; pointer-events: auto; transition: opacity 0.2s ease;">
         <rect x="-${rectHalfW}" y="-9.5" width="${c.rectW}" height="19" rx="9.5" fill="${badgeBg}" stroke="${badgeBorder}" stroke-width="${c.isSelected ? '2.0' : '1.3'}" filter="drop-shadow(0 2px 4px rgba(0,0,0,0.5))" />
-        <text x="0" y="3.2" fill="#ffffff" font-size="8.5" font-weight="800" font-family="system-ui, -apple-system, sans-serif" text-anchor="middle">${c.badgeText}</text>
+        <text x="0" y="3.2" fill="#ffffff" font-size="8.5" font-weight="800" font-family="system-ui, -apple-system, sans-serif" text-anchor="middle">${escapeXml(c.badgeText)}</text>
       </g>
     `;
   }
@@ -996,6 +1278,7 @@ export function updateIbmZonesSvg() {
   svg.innerHTML = defsHtml + svgHtml + badgesHtml;
 
   const hoverTooltip = document.getElementById("ibmZoneHoverTooltip");
+  /** Populates and positions the clamped floating hover tooltip for a zone. */
   const showHoverTooltip = (e, zone) => {
     if (!hoverTooltip || !zone) return;
     const isCut = zone.type === "cut";
@@ -1004,7 +1287,7 @@ export function updateIbmZonesSvg() {
     hoverTooltip.style.borderColor = isCut ? "rgba(168, 85, 247, 0.6)" : "rgba(239, 68, 68, 0.6)";
     hoverTooltip.innerHTML = `
       <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:4px;">
-        <strong style="font-size:11.5px; color:#fff;">${zone.title}</strong>
+        <strong style="font-size:11.5px; color:#fff;">${escapeXml(zone.title)}</strong>
         <span style="font-size:8.5px; font-weight:800; background:${accent}; color:#fff; padding:1px 5px; border-radius:4px;">${zone.type.toUpperCase()}</span>
       </div>
       <div style="display:grid; grid-template-columns:1fr 1fr; gap:4px 10px; font-size:10.5px; color:#cbd5e1;">
@@ -1019,11 +1302,17 @@ export function updateIbmZonesSvg() {
     hoverTooltip.style.top = `${Math.min(window.innerHeight - 100, e.clientY + 14)}px`;
   };
 
+  /** Hides the floating zone hover tooltip. */
   const hideHoverTooltip = () => {
     if (hoverTooltip) hoverTooltip.classList.add("hidden");
   };
 
   // Attach click and hover listeners to path and badge elements
+  // SVG hit targets are outside the canvas that receives OrbitControls wheel events.
+  svg.onwheel = e => {
+    e.preventDefault();
+    canvas.dispatchEvent(new WheelEvent("wheel", e));
+  };
   const clickableElements = svg.querySelectorAll("path[data-zone-id], g.ibm-zone-badge[data-zone-id]");
   clickableElements.forEach(el => {
     el.addEventListener("click", (e) => {
@@ -1032,7 +1321,7 @@ export function updateIbmZonesSvg() {
       const zId = el.getAttribute("data-zone-id");
       const clickedZone = zones.find(z => z.id === zId);
       if (clickedZone) {
-        selectIbmZone(clickedZone);
+        handleIbmZoneClick(clickedZone, e);
       }
     });
 
@@ -1064,7 +1353,7 @@ export function updateIbmZonesSvg() {
 }
 
 /**
- * Smoothly flies the 3D camera top-down onto a specific Cut/Fill zone.
+ * Smoothly flies the 3D camera top-down onto a Cut/Fill zone, offsetting for the right panel inset.
  * @param {Object} zone - The target zone object.
  */
 export function flyToIbmZone(zone) {
@@ -1077,18 +1366,21 @@ export function flyToIbmZone(zone) {
     if (p.y < minY) minY = p.y;
     if (p.y > maxY) maxY = p.y;
   }
-  const span = Math.max(maxX - minX, maxY - minY, 120) * 1.45;
-  setCameraTopDown(zone.centroid.x, zone.centroid.y, span, true);
+  const areaPanel = document.getElementById("ibmAreaPanel");
+  const rightInset = areaPanel?.offsetWidth ? window.innerWidth - areaPanel.getBoundingClientRect().left : 0;
+  const span = Math.max(maxX - minX, maxY - minY, 20) * 1.25;
+  setCameraTopDown((minX + maxX) / 2, (minY + maxY) / 2, span, true, rightInset);
 }
 
 /**
- * Renames a detected Cut/Fill zone and syncs the name across the map badges,
- * sidebar list, Info Panel, KML, and PDF exports.
+ * Renames a detected or primary zone and syncs across badges, sidebar list, Info Panel, and exports.
+ * @param {string} zoneId - ID of the zone to rename.
+ * @param {string} newTitle - New display title for the zone.
  */
 export function renameIbmZone(zoneId, newTitle) {
   const clean = (newTitle || "").trim();
   if (!clean) return;
-  const all = state.ibmAllDetectedZones?.all || state.ibmDetectedZones || [];
+  const all = [...(state.ibmPrimaryRecord?.zones || []), ...(state.ibmAllDetectedZones?.all || [])];
   const target = all.find(z => z.id === zoneId);
   if (!target) return;
 
@@ -1104,36 +1396,61 @@ export function renameIbmZone(zoneId, newTitle) {
   if (typeof window.renderIbmZonesList === "function") window.renderIbmZonesList();
   const titleEl = document.getElementById("ibmZoneInfoTitle");
   if (titleEl) titleEl.textContent = clean;
+  if (target.primary) savePrimaryAreas();
   setLiveGuidance("✏️", `Renamed zone to "${clean}"`);
 }
 
 /**
- * Selects an individual Cut/Fill zone, highlights it on the 3D map,
- * and displays its complete volumetric breakdown in the unified Info Panel.
- * 
- * @param {Object} zone - The selected zone object.
+ * Clears the active zone selection and hides the unified info panel if showing an IBM_ZONE.
+ */
+function clearIbmZoneInspection() {
+  state.selectedIbmZone = null;
+  state.ibmCurrentVolumeOutlineId = null;
+  if (state.activeInfoTool === "IBM_ZONE") {
+    document.getElementById("unifiedInfoPanel")?.classList.add("hidden");
+    state.activeInfoTool = null;
+    state.activeToolSaveData = null;
+  }
+}
+
+/**
+ * Handles clicks on a zone polygon or badge: Ctrl/Cmd-click multi-selects detected zones;
+ * regular click toggles selection and flies the camera to the zone.
+ * @param {Object} zone - Clicked zone object.
+ * @param {MouseEvent} event - Triggering click event.
+ */
+export function handleIbmZoneClick(zone, event) {
+  if (event.ctrlKey || event.metaKey) {
+    if (state.ibmAreaTab !== "primary") {
+      event.preventDefault?.();
+      state.ibmPromotionMessage = "";
+      zone.checked = !zone.checked;
+      updateIbmZonesSvg();
+      window.renderIbmZonesList?.(true, zone.id);
+    }
+    return;
+  }
+  if (state.selectedIbmZone?.id === zone.id) {
+    clearIbmZoneInspection();
+    updateIbmZonesSvg();
+    window.renderIbmZonesList?.();
+    return;
+  }
+  selectIbmZone(zone, true);
+}
+
+/**
+ * Selects a zone, refreshes the SVG overlay and sidebar list, and optionally flies the camera to it.
+ * @param {Object} zone - Zone object to select.
+ * @param {boolean} [shouldFly=false] - Whether to animate the camera top-down onto the zone.
  */
 export function selectIbmZone(zone, shouldFly = false) {
   if (!zone) return;
   state.selectedIbmZone = zone;
-
-  // Refresh SVG polygon highlights
+  state.ibmCurrentVolumeOutlineId = null;
   updateIbmZonesSvg();
-
-  // Highlight corresponding card in the list if present
-  document.querySelectorAll(".ibm-zone-card").forEach(c => {
-    c.classList.toggle("active", c.getAttribute("data-zone-id") === zone.id);
-  });
-
-  if (shouldFly) {
-    flyToIbmZone(zone);
-  }
-
-  // Open Unified Info Panel with the zone details
-  showUnifiedInfoPanel("IBM_ZONE", zone.title, zone);
-
-  // Set top-center live HUD guidance
-  setLiveGuidance("🔍", `Inspecting ${zone.title}: ${Number(zone.volume).toLocaleString("en-US", { maximumFractionDigits: 0 })} m³`);
+  window.renderIbmZonesList?.(true);
+  if (shouldFly) flyToIbmZone(zone);
 }
 
 /**
@@ -1210,6 +1527,9 @@ function buildZoneKmlPlacemark(zone) {
     </Placemark>`;
 }
 
+/**
+ * Triggers a browser download for a generated KML document and revokes the temporary blob URL.
+ */
 function triggerKmlDownload(kmlContent, fileName) {
   const blob = new Blob([kmlContent], { type: "application/vnd.google-earth.kml+xml;charset=utf-8" });
   const url = URL.createObjectURL(blob);
@@ -1233,7 +1553,8 @@ const KML_SHARED_STYLES = `
     </Style>`;
 
 /**
- * Generates and triggers browser download of an official GIS KML file for a single zone.
+ * Generates and triggers browser download of a KML file for a single zone.
+ * @param {Object} zone - Zone object with geographic points and volume metrics.
  */
 export function exportZoneToKml(zone) {
   if (!zone || !zone.points || zone.points.length === 0) return;
@@ -1254,8 +1575,8 @@ export function exportZoneToKml(zone) {
 }
 
 /**
- * Exports all currently visible Cut & Fill zones into a single layered Google Earth KML
- * organized into Cut Zones and Fill Zones folders.
+ * Exports all visible Cut & Fill zones into a layered Google Earth KML grouped by Cut and Fill folders.
+ * @param {Array<Object>|null} [zones=null] - Zones to export, defaulting to state.ibmDetectedZones.
  */
 export function exportAllZonesToKml(zones = null) {
   const list = zones || state.ibmDetectedZones || [];
@@ -1294,6 +1615,7 @@ export function exportZoneToPdf(zone) {
 
 /**
  * Triggers Master Multi-Zone Audit PDF generation for all visible zones.
+ * @param {Array<Object>|null} [zones=null] - Zones to include, defaulting to state.ibmDetectedZones.
  */
 export function exportAllZonesToPdf(zones = null) {
   const list = zones || state.ibmDetectedZones || [];

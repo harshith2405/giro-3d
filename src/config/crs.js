@@ -25,6 +25,10 @@ register(proj4);
 export const giroCrs = new CoordinateSystem("EPSG:3395");
 export { proj4 };
 
+/**
+ * Initialize projection context and purge legacy localStorage folder keys.
+ * Prevents cross-survey folder contamination; ignores storage access errors in restricted iframes.
+ */
 export function initProj4() {
   // Purge legacy persistent localStorage folder keys to prevent multi-survey cross-contamination
   try {

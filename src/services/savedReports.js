@@ -11,7 +11,7 @@ import { getReportsFolder } from "../ui/roleGating.js";
 import { showCustomAlert, showCustomConfirm, showCustomPrompt } from "../ui/dialogs.js";
 import { showQuickInfoPopover, hideQuickInfoPopover } from "../ui/popover.js";
 import { showUnifiedInfoPanel, updateInfoPanelRenameTrigger, syncFolderDropdowns, addKnownProfileFolder } from "../ui/infoPanel.js";
-import { deleteFile } from "./api.js";
+import { listSurveyFiles, storageLocation, isDrawingFile, deleteFile } from "./api.js";
 import { restoreFullMapIfClipped } from "./clearState.js";
 import { isFeatureInsideActiveRoi, showRoiWorkspaceNotice, hideRoiWorkspaceNotice } from "../tools/roiState.js";
 import { buildProfile3DPointsFromElevations } from "../tools/drapedMath.js";
@@ -20,18 +20,25 @@ import { updateElevationProfile } from "../tools/profile.js";
 import { updateMultiOverlaySvg } from "../tools/multiOverlay.js";
 import { initCharts } from "../tools/profileChart.js";
 
-/** Generate professional geospatial topographical elevation PDF report */
-export function generateReportPDF(reportName) {
-  initCharts();
+/**
+ * Generates a PDF topographical elevation report with chart visuals and coordinate/slope metrics.
+ * Draws the elevation profile directly onto the PDF when `savedProfile` is supplied instead of reading live chart canvases.
+ * @param {string} reportName - Title displayed on the PDF report.
+ * @param {Array<{dist: number, elev: number, x?: number, y?: number}>|null} [savedProfile=null] - Saved profile samples; defaults to active profile data.
+ * @returns {jsPDF} The generated jsPDF document instance.
+ */
+export function generateReportPDF(reportName, savedProfile = null) {
+  const samples = savedProfile || state.currentProfileData;
+  if (!savedProfile) initCharts();
 
   const distances = (state.miniChart?.data?.labels?.length > 0)
     ? state.miniChart.data.labels
-    : (state.currentProfileData ? state.currentProfileData.map(d => d.dist.toFixed(1)) : []);
+    : (samples ? samples.map(d => d.dist.toFixed(1)) : []);
   const elevations = (state.miniChart?.data?.datasets?.[0]?.data)
     ? state.miniChart.data.datasets[0].data
-    : (state.currentProfileData ? state.currentProfileData.map(d => d.elev) : []);
+    : (samples ? samples.map(d => d.elev) : []);
 
-  if (state.fullChart) {
+  if (!savedProfile && state.fullChart) {
     state.fullChart.data.labels = distances;
     state.fullChart.data.datasets[0].data = elevations;
     try { state.fullChart.update("none"); } catch (e) {}
@@ -68,9 +75,9 @@ export function generateReportPDF(reportName) {
   // Add Chart Image
   let chartImg = null;
   try {
-    if (state.miniChart?.canvas?.width > 0 && state.miniChart?.canvas?.height > 0) {
+    if (!savedProfile && state.miniChart?.canvas?.width > 0 && state.miniChart?.canvas?.height > 0) {
       chartImg = state.miniChart.canvas.toDataURL("image/png");
-    } else if (state.fullChart?.canvas?.width > 0 && state.fullChart?.canvas?.height > 0) {
+    } else if (!savedProfile && state.fullChart?.canvas?.width > 0 && state.fullChart?.canvas?.height > 0) {
       chartImg = state.fullChart.canvas.toDataURL("image/png");
     }
   } catch (e) {
@@ -85,16 +92,29 @@ export function generateReportPDF(reportName) {
     }
   }
 
+  if (savedProfile?.length > 1) {
+    const elevations = samples.map(p => p.elev);
+    const low = Math.min(...elevations);
+    const range = Math.max(1, Math.max(...elevations) - low);
+    const distance = Math.max(1, samples.at(-1).dist);
+    doc.setDrawColor(94, 25, 234);
+    for (let i = 1; i < samples.length; i++) {
+      const a = samples[i - 1], b = samples[i];
+      doc.line(15 + 180 * a.dist / distance, 145 - 60 * (a.elev - low) / range,
+        15 + 180 * b.dist / distance, 145 - 60 * (b.elev - low) / range);
+    }
+  }
+
   // Calculate Analytical Stats
-  const dists = state.currentProfileData.map(d => d.dist);
-  const elevs = state.currentProfileData.map(d => d.elev);
+  const dists = samples.map(d => d.dist);
+  const elevs = samples.map(d => d.elev);
   const totalDist = dists.length > 0 ? Math.max(...dists) : 0;
 
   let surfaceDistance = 0;
   let maxSlope = 0;
-  for (let i = 1; i < state.currentProfileData.length; i++) {
-    const p1 = state.currentProfileData[i - 1];
-    const p2 = state.currentProfileData[i];
+  for (let i = 1; i < samples.length; i++) {
+    const p1 = samples[i - 1];
+    const p2 = samples[i];
     const dx = p2.x - p1.x;
     const dy = p2.y - p1.y;
     const dz = p2.elev - p1.elev;
@@ -112,10 +132,10 @@ export function generateReportPDF(reportName) {
   const elevChange = maxElev - minElev;
   const avgSlope = totalDist > 0 ? (elevChange / totalDist * 100) : 0;
 
-  const startX = state.currentProfileData[0]?.x?.toFixed(2) || "0.00";
-  const startY = state.currentProfileData[0]?.y?.toFixed(2) || "0.00";
-  const endX = state.currentProfileData[state.currentProfileData.length - 1]?.x?.toFixed(2) || "0.00";
-  const endY = state.currentProfileData[state.currentProfileData.length - 1]?.y?.toFixed(2) || "0.00";
+  const startX = samples[0]?.x?.toFixed(2) || "0.00";
+  const startY = samples[0]?.y?.toFixed(2) || "0.00";
+  const endX = samples[samples.length - 1]?.x?.toFixed(2) || "0.00";
+  const endY = samples[samples.length - 1]?.y?.toFixed(2) || "0.00";
 
   autoTable(doc, {
     startY: 165,
@@ -154,7 +174,11 @@ export function generateReportPDF(reportName) {
   return doc;
 }
 
-/** Fetch saved reports from backend API gateway */
+/**
+ * Fetches saved path profiles and JSON metadata from the survey API and renders them into folder lists.
+ * Appends a timestamp query with `cache: "no-store"` to bypass stale Chromium/S3 caches and skips folderless drawing PDFs.
+ * @returns {Promise<void>}
+ */
 export async function fetchSavedReports() {
   const reportsList = document.getElementById("reportsList");
   const reportsListLoading = document.getElementById("reportsListLoading");
@@ -171,14 +195,9 @@ export async function fetchSavedReports() {
     let jsonFiles = [];
 
     try {
-      const apiUrl = `https://zkhfgqgrwj.execute-api.ap-south-2.amazonaws.com/upload-url?projectId=${encodeURIComponent(state.activeProject.folderName)}&surveyId=${encodeURIComponent(state.activeProject.surveyId)}&type=reports&folder=${encodeURIComponent(getReportsFolder())}`;
-      const response = await fetch(apiUrl, { method: "GET", cache: "no-store" });
-      if (response.ok) {
-        const rawFiles = await response.json();
-        const files = Array.isArray(rawFiles) ? rawFiles : [];
-        pdfFiles = files.filter(f => f && f.fileName && f.fileName.endsWith(".pdf"));
-        jsonFiles = files.filter(f => f && f.fileName && f.fileName.endsWith(".json"));
-      }
+      const files = await listSurveyFiles("reports", state.activeProject);
+      pdfFiles = files.filter(f => f && f.fileName && f.fileName.endsWith(".pdf"));
+      jsonFiles = files.filter(f => f && f.fileName && f.fileName.endsWith(".json"));
     } catch (netErr) {
       console.warn("Could not load reports", netErr);
     }
@@ -204,11 +223,12 @@ export async function fetchSavedReports() {
           }
         } catch (e) {}
       }
+      if (isDrawingFile(pdfFile.fileName) && !metadata.folder) return null;
       if (!metadata.folder) metadata.folder = fallbackFolder || "General";
       return { pdfFile, jsonFile, metadata };
     });
 
-    let items = await Promise.all(itemsPromises);
+    let items = (await Promise.all(itemsPromises)).filter(Boolean);
     items = items.sort((a, b) => new Date(b.pdfFile.lastModified) - new Date(a.pdfFile.lastModified));
     window._cachedAllProfileItems = items;
 
@@ -236,12 +256,18 @@ export async function fetchSavedReports() {
     Object.keys(profileFolders).forEach(f => state.knownProfileFolders.add(f));
     syncFolderDropdowns("PROFILE");
 
+    /**
+     * Builds and appends a collapsible folder group of saved path profiles with view-all, draw, rename, and delete controls.
+     * @param {string} folderName - Display name of the profile folder.
+     * @param {Array<{pdfFile: Object, jsonFile: Object|undefined, metadata: Object}>} folderItems - Report items in this folder.
+     * @param {HTMLElement} targetContainer - Target list container (`#reportsList` or `#featuresListLines`).
+     */
     const renderProfileFolder = (folderName, folderItems, targetContainer) => {
       const folderGroup = document.createElement("div");
       folderGroup.className = "folder-group";
 
       const svgFolder = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#5e19ea" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="margin-right: 6px; flex-shrink: 0;"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg>`;
-      const svgChevron = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#64748b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="chevron-icon" style="transition: transform 0.2s ease; transform: rotate(-90deg);"><polyline points="6 9 12 15 18 9"></polyline></svg>`;
+      const svgChevron = `<button type="button" class="ws-expand-icon" aria-label="Expand or collapse path profiles folder" aria-expanded="false"><span class="ws-chevron" aria-hidden="true"></span></button>`;
 
       const fHeader = document.createElement("div");
       fHeader.className = "folder-header";
@@ -261,6 +287,22 @@ export async function fetchSavedReports() {
           ${svgChevron}
         </div>
       `;
+
+      const draw = document.createElement("button");
+      draw.type = "button";
+      draw.className = "ws-folder-draw";
+      draw.title = "Draw in " + folderName;
+      draw.setAttribute("aria-label", draw.title);
+      draw.textContent = "+";
+      draw.onclick = event => {
+        event.stopPropagation();
+        document.dispatchEvent(new CustomEvent("workspace-draw", { detail: { kind: "Line", folder: folderName } }));
+      };
+      const actions = fHeader.lastElementChild;
+      const disclosure = actions.querySelector(".ws-expand-icon");
+      const visibility = actions.querySelector(".folder-view-toggle");
+      visibility.querySelector("input").setAttribute("aria-label", "Show all in " + folderName);
+      actions.append(visibility, draw, disclosure);
 
       const folderToggle = fHeader.querySelector(".toggle-folder-view-reports");
       folderToggle?.addEventListener("change", async (e) => {
@@ -320,7 +362,7 @@ export async function fetchSavedReports() {
               const jsonRes = await fetch("https://zkhfgqgrwj.execute-api.ap-south-2.amazonaws.com/upload-url", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ projectId: state.activeProject.folderName, surveyId: state.activeProject.surveyId, type: "reports", fileName: jsonFileName, folder: getReportsFolder() })
+                body: JSON.stringify({ projectId: state.activeProject.folderName, surveyId: state.activeProject.surveyId, type: "reports", fileName: jsonFileName, ...storageLocation(jsonFileName) })
               });
               if (jsonRes.ok) {
                 const { uploadUrl } = await jsonRes.json();
@@ -335,6 +377,7 @@ export async function fetchSavedReports() {
         }
         await fetchSavedReports();
         syncFolderDropdowns("PROFILE", cleanName);
+        document.dispatchEvent(new Event("workspace-sync"));
       });
 
       const delBtn = fHeader.querySelector(".btn-delete-folder-trigger");
@@ -349,6 +392,7 @@ export async function fetchSavedReports() {
             state.knownProfileFolders.delete(folderName);
             await fetchSavedReports();
             syncFolderDropdowns("PROFILE");
+            document.dispatchEvent(new Event("workspace-sync"));
           }
           return;
         }
@@ -368,6 +412,7 @@ export async function fetchSavedReports() {
             state.knownProfileFolders.delete(folderName);
             await fetchSavedReports();
             syncFolderDropdowns("PROFILE");
+            document.dispatchEvent(new Event("workspace-sync"));
           } catch (err) {
             console.error("Error deleting folder items", err);
             await showCustomAlert("Failed to delete all items in folder: " + err.message, "Error", "error");
@@ -383,8 +428,7 @@ export async function fetchSavedReports() {
         if (e.target.closest(".btn-delete-folder-trigger") || e.target.closest(".btn-rename-folder-trigger")) return;
         const isHidden = fContent.style.display === "none";
         fContent.style.display = isHidden ? "flex" : "none";
-        const chevron = fHeader.querySelector(".chevron-icon");
-        if (chevron) chevron.style.transform = isHidden ? "rotate(0deg)" : "rotate(-90deg)";
+        disclosure.setAttribute("aria-expanded", String(isHidden));
       });
 
       const isFeaturesSection = (targetContainer === featuresListLines);
@@ -406,8 +450,9 @@ export async function fetchSavedReports() {
 
           item.innerHTML = `
             <div style="display: flex; align-items: center; flex: 1; min-width: 0; overflow: hidden; cursor: pointer; gap: 8px;">
-              ${isFeaturesSection ? "" : svg}
+              ${isFeaturesSection ? '<svg class="ws-glyph" aria-hidden="true"><use href="#wsIconLine"></use></svg>' : svg}
               <span class="item-title" style="flex: 1; font-weight: 500; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" title="${rawName}">${rawName}</span>
+              ${isFeaturesSection ? '<span class="ws-file-type">Path profile</span>' : ""}
             </div>
             <div style="display: flex; align-items: center; gap: 6px; flex-shrink: 0; margin-left: 8px;">
               ${renameProfileBtnHtml}
@@ -442,7 +487,7 @@ export async function fetchSavedReports() {
               const res = await fetch(`https://zkhfgqgrwj.execute-api.ap-south-2.amazonaws.com/upload-url`, {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ projectId: state.activeProject.folderName, surveyId: state.activeProject.surveyId, type: "reports", fileName: jsonFileName, folder: getReportsFolder() })
+                body: JSON.stringify({ projectId: state.activeProject.folderName, surveyId: state.activeProject.surveyId, type: "reports", fileName: jsonFileName, ...storageLocation(jsonFileName) })
               });
               if (res.ok) {
                 const { uploadUrl } = await res.json();
@@ -451,6 +496,7 @@ export async function fetchSavedReports() {
                 }
               }
               fetchSavedReports();
+              document.dispatchEvent(new Event("workspace-sync"));
             } catch (err) {
               console.error("Rename profile error:", err);
               await showCustomAlert("Failed to rename profile: " + err.message, "Error", "error");
@@ -458,6 +504,10 @@ export async function fetchSavedReports() {
           });
 
           const infoBtn = item.querySelector(".btn-row-info-trigger");
+          /**
+           * Fetches missing profile metadata if needed and displays summary metrics in the quick-info popover.
+           * @returns {Promise<void>}
+           */
           const triggerProfileQuickInfo = async () => {
             let m = metadata;
             if (!m && jsonFile && jsonFile.url) {
@@ -499,12 +549,18 @@ export async function fetchSavedReports() {
                   await deleteFile("reports", jsonFile.fileName).catch(() => {});
                 }
                 fetchSavedReports();
+                document.dispatchEvent(new Event("workspace-sync"));
               } catch (err) {
                 await showCustomAlert("Failed to delete: " + err.message, "Error", "error");
               }
             }
           });
 
+          /**
+           * Loads a saved path profile onto the 3D terrain overlay, info panel, and mini elevation chart.
+           * Prompts to restore the full map if the profile endpoints fall outside an active ROI clip.
+           * @returns {Promise<void>}
+           */
           const loadPathProfile = async () => {
             let m = metadata;
             if (state.isTerrainClippedToRoi && m && (m.startPoint || m.startCoord) && (m.endPoint || m.endCoord)) {
@@ -535,7 +591,7 @@ export async function fetchSavedReports() {
                 m.folder = folderName || m.folder || "";
               }
 
-              window.currentViewingFeature = {
+              state.currentViewingFeature = window.currentViewingFeature = {
                 type: "PROFILE",
                 name: rawName,
                 pdfFile,
@@ -690,7 +746,11 @@ export async function fetchSavedReports() {
   }
 }
 
-/** Toggle Profiles Manage / Edit Mode (shows rename and delete icons) */
+/**
+ * Toggles edit mode for saved path profiles, showing or hiding row and folder rename/delete buttons.
+ * @param {boolean} [enable=!state.isProfilesEditMode] - Explicit edit mode state, or toggles the current state.
+ * @returns {void}
+ */
 export function toggleProfilesEditMode(enable = !state.isProfilesEditMode) {
   state.isProfilesEditMode = enable;
   const btnManageProfilesFolder = document.getElementById("btnManageProfilesFolder");
@@ -711,7 +771,11 @@ export function toggleProfilesEditMode(enable = !state.isProfilesEditMode) {
   });
 }
 
-/** Initialize Saved Reports UI bindings */
+/**
+ * Wires event listeners for the Saved Reports panel, PDF download, S3 upload, folder creation, and edit mode,
+ * and exposes `fetchSavedReports`, `generateReportPDF`, and `toggleProfilesEditMode` on `window`.
+ * @returns {void}
+ */
 export function initSavedReportsUI() {
   const savedReportsHeader = document.getElementById("savedReportsHeader");
   const reportsCarrot = document.getElementById("reportsCarrot");
@@ -724,7 +788,7 @@ export function initSavedReportsUI() {
     if (!reportsPanelContent) return;
     const show = reportsPanelContent.style.display === "none";
     reportsPanelContent.style.display = show ? "block" : "none";
-    if (reportsCarrot) reportsCarrot.textContent = show ? "▼" : "▲";
+    if (reportsCarrot) reportsCarrot.setAttribute("aria-expanded", String(show));
   });
 
   btnDownloadReport?.addEventListener("click", () => {

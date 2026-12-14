@@ -14,7 +14,12 @@ import { chattibhariatuConfig } from "../config/projects.js";
 
 let elevationProfileDebounceTimer = null;
 
-/** Returns the local 3D point along the profile corresponding to index */
+/**
+ * Computes the local 3D scene point along the active profile line at a given sample index.
+ * Offsets Z by +0.45 m to prevent terrain z-fighting and derives local XY from instance.reference if needed.
+ * @param {number} index - Sample index in state.currentProfileData.
+ * @returns {Vector3|null} Local 3D point or null if profile data is unavailable.
+ */
 export function getProfile3DPointAtIndex(index) {
   if (index == null || isNaN(index) || !state.currentProfileData || state.currentProfileData.length === 0) {
     return null;
@@ -53,20 +58,28 @@ export function getProfile3DPointAtIndex(index) {
   return new Vector3(xLocal, yLocal, z + 0.45);
 }
 
-/** Show 3D hover beacon along path profile */
+/**
+ * Displays the 3D hover beacon at the profile sample index and refreshes its SVG projection.
+ * @param {number} index - Sample index along the profile.
+ */
 export function showProfile3DHoverPoint(index) {
   if (index == null || isNaN(index)) return;
   state.currentProfileHover3DPoint = getProfile3DPointAtIndex(index);
   updateProfileHoverSvg();
 }
 
-/** Hide 3D hover beacon */
+/**
+ * Clears the active 3D profile hover beacon and hides its SVG marker.
+ */
 export function hideProfile3DHoverPoint() {
   state.currentProfileHover3DPoint = null;
   updateProfileHoverSvg();
 }
 
-/** Pin a specific station on profile and in 3D scene */
+/**
+ * Pins a profile station in 3D, populates the HUD (with cut/fill delta if comparing), and updates charts.
+ * @param {number} index - Sample index to pin; clears the pin if null or invalid.
+ */
 export function pinProfile3DPoint(index) {
   if (index == null || isNaN(index) || !state.currentProfileData || state.currentProfileData.length === 0) {
     clearProfilePinnedPoint();
@@ -111,7 +124,9 @@ export function pinProfile3DPoint(index) {
   if (state.fullChart) state.fullChart.update("none");
 }
 
-/** Clear pinned profile station HUD */
+/**
+ * Clears the pinned profile station state, hides the HUD and SVG markers, and updates charts.
+ */
 export function clearProfilePinnedPoint() {
   state.currentProfilePinnedIndex = null;
   state.currentProfilePinned3DPoint = null;
@@ -123,7 +138,10 @@ export function clearProfilePinnedPoint() {
   if (state.fullChart) state.fullChart.update("none");
 }
 
-/** Update the 3D hover beacon SVG */
+/**
+ * Projects the 3D profile hover point to screen coordinates and updates the hover SVG beacon.
+ * Hides the marker when the projected point falls behind the camera (`isBehind || z > 1`).
+ */
 export function updateProfileHoverSvg() {
   const hoverGroup = document.getElementById("measureHoverGroup");
   const hoverCircle = document.getElementById("measureSvgHover");
@@ -152,7 +170,10 @@ export function updateProfileHoverSvg() {
   if (measureSvg) measureSvg.style.display = "block";
 }
 
-/** Update the pinned station SVG and overlay card position */
+/**
+ * Projects the pinned 3D profile point to screen coordinates and repositions the pulsing SVG rings and HUD card.
+ * Hides both overlays when the point is unset or clipped behind the camera (`isBehind || z > 1`).
+ */
 export function updateProfilePinnedSvg() {
   const pinnedGroup = document.getElementById("measurePinnedGroup");
   const hud = document.getElementById("profilePinnedHud");
@@ -196,7 +217,13 @@ export function updateProfilePinnedSvg() {
   }
 }
 
-/** Sample past survey elevations along path profile from Cloud-Optimized GeoTIFF */
+/**
+ * Samples past-survey elevations along profile world coordinates from a Cloud-Optimized GeoTIFF.
+ * Picks an overview pyramid capping window reads at ~1.5M pixels and gap-fills invalid/noData `(<=0 || >=2500)` values.
+ * @param {string} url - GeoTIFF HTTP URL or relative S3 path.
+ * @param {Array<{x: number, y: number, z?: number}>} points - Profile points in geographic coordinates.
+ * @returns {Promise<number[]|null>} Sampled elevations aligned to `points`, or null on empty input.
+ */
 export async function sampleProfileFromGeoTIFF(url, points) {
   if (!url || !points || points.length === 0) return null;
   try {
@@ -308,7 +335,11 @@ export async function sampleProfileFromGeoTIFF(url, points) {
   }
 }
 
-/** Update the elevation profile graph and high-density terrain points */
+/**
+ * Samples terrain elevations at ~0.8 m spacing (60–400 pts), updates 3D draped line/metrics/mini-chart, and runs debounced comparison.
+ * Skips the debounced full-chart and GeoTIFF past-survey comparison when `isPreview` is true or `workspace-finished` is canceled.
+ * @param {boolean} [isPreview=false] - True during live pointer drag for fast preview updates.
+ */
 export function updateElevationProfile(isPreview = false) {
   const map = state.map;
   if (!state.measureStartCoord || !state.measureEndCoord || !map) {
@@ -401,6 +432,13 @@ export function updateElevationProfile(isPreview = false) {
   if (profVert) profVert.textContent = elevChange.toFixed(2) + " m";
   if (prof3D) prof3D.textContent = surfDist.toFixed(2) + " m";
 
+  const panelProfHoriz = document.getElementById("panelProfileHoriz");
+  const panelProfVert = document.getElementById("panelProfileVert");
+  const panelProf3D = document.getElementById("panelProfile3D");
+  if (panelProfHoriz) panelProfHoriz.textContent = totalDist.toFixed(2);
+  if (panelProfVert) panelProfVert.textContent = elevChange.toFixed(2);
+  if (panelProf3D) panelProf3D.textContent = surfDist.toFixed(2);
+
   showUnifiedInfoPanel("PROFILE", "ELEVATION PATH PROFILE", {
     totalDist,
     elevChange,
@@ -413,7 +451,7 @@ export function updateElevationProfile(isPreview = false) {
   // Quick local profile update
   if (state.miniChart) {
     state.miniChart.data.labels = distances;
-    state.miniChart.data.datasets[0].label = `Current (${state.activeProject?.displayName || "October 2026"})`;
+    state.miniChart.data.datasets[0].label = `Current (${state.activeProject?.displayName || "November 2026"})`;
     state.miniChart.data.datasets[0].data = elevations;
     if (!state.isIbmProfileComparison && state.miniChart.data.datasets.length > 1) {
       state.miniChart.data.datasets.splice(1, 1);
@@ -423,6 +461,10 @@ export function updateElevationProfile(isPreview = false) {
   }
 
   if (isPreview) return;
+  if (!document.dispatchEvent(new CustomEvent("workspace-finished", { detail: "Line", cancelable: true }))) {
+    clearTimeout(elevationProfileDebounceTimer);
+    return;
+  }
 
   // Debounced Final Evaluation
   clearTimeout(elevationProfileDebounceTimer);
@@ -430,7 +472,7 @@ export function updateElevationProfile(isPreview = false) {
     initCharts();
     if (state.miniChart) {
       state.miniChart.data.labels = distances;
-      state.miniChart.data.datasets[0].label = `Current (${state.activeProject?.displayName || "October 2026"})`;
+      state.miniChart.data.datasets[0].label = `Current (${state.activeProject?.displayName || "November 2026"})`;
       state.miniChart.data.datasets[0].data = elevations;
       if (!state.isIbmProfileComparison && state.miniChart.data.datasets.length > 1) {
         state.miniChart.data.datasets.splice(1, 1);
@@ -442,7 +484,7 @@ export function updateElevationProfile(isPreview = false) {
     const elevationModal = document.getElementById("elevationModal");
     if (elevationModal && !elevationModal.classList.contains("hidden") && state.fullChart) {
       state.fullChart.data.labels = distances;
-      state.fullChart.data.datasets[0].label = `Current (${state.activeProject?.displayName || "October 2026"})`;
+      state.fullChart.data.datasets[0].label = `Current (${state.activeProject?.displayName || "November 2026"})`;
       state.fullChart.data.datasets[0].data = elevations;
       if (!state.isIbmProfileComparison && state.fullChart.data.datasets.length > 1) {
         state.fullChart.data.datasets.splice(1, 1);
@@ -583,7 +625,9 @@ export function updateElevationProfile(isPreview = false) {
   }, 100);
 }
 
-/** Initialize Path Profile Tool UI event listeners */
+/**
+ * Binds UI event listeners for starting/clearing path profiles, modal chart expansion, and window exports.
+ */
 export function initProfileUI() {
   const profileHeader = document.getElementById("profileHeader");
   const profileCarrot = document.getElementById("profileCarrot");
@@ -591,9 +635,9 @@ export function initProfileUI() {
   const btnProfile = document.getElementById("btnProfile");
   const btnClearProfile = document.getElementById("btnClearProfile");
   const profileResults = document.getElementById("profileResults");
-  const profileHoriz = document.getElementById("profileHoriz");
-  const profileVert = document.getElementById("profileVert");
-  const profile3D = document.getElementById("profile3D");
+  const profileHoriz = document.getElementById("panelProfileHoriz");
+  const profileVert = document.getElementById("panelProfileVert");
+  const profile3D = document.getElementById("panelProfile3D");
   const profileHint = document.getElementById("profileHint");
   const elevationMiniContainer = document.getElementById("elevationMiniContainer");
   const elevationModal = document.getElementById("elevationModal");
@@ -684,7 +728,7 @@ export function initProfileUI() {
           : (state.currentProfileData ? state.currentProfileData.map(d => d.elev) : []);
 
         state.fullChart.data.labels = distances;
-        state.fullChart.data.datasets[0].label = state.miniChart?.data?.datasets?.[0]?.label || `Current (${state.activeProject?.displayName || "October 2026"})`;
+        state.fullChart.data.datasets[0].label = state.miniChart?.data?.datasets?.[0]?.label || `Current (${state.activeProject?.displayName || "November 2026"})`;
         state.fullChart.data.datasets[0].data = elevations;
 
         if (state.miniChart?.data?.datasets?.length > 1) {

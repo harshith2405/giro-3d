@@ -4,6 +4,10 @@
 
 let currentDialogResolve = null;
 
+/**
+ * Hides the custom dialog modal and resolves the pending dialog promise.
+ * @param {*} [result=null] - Result value passed to the awaiting caller.
+ */
 export function closeCustomDialog(result = null) {
   const customDialogModal = document.getElementById("customDialogModal");
   if (!customDialogModal) return;
@@ -14,6 +18,13 @@ export function closeCustomDialog(result = null) {
   }
 }
 
+/**
+ * Opens an in-app text prompt modal (avoiding native popups in bucket origins) and resolves with trimmed input.
+ * @param {string} message - Prompt body text.
+ * @param {string} [defaultValue=""] - Initial input value.
+ * @param {string} [title="Enter Name"] - Modal heading.
+ * @returns {Promise<string|null>} Trimmed string, or null if empty or cancelled.
+ */
 export function showCustomPrompt(message, defaultValue = "", title = "Enter Name") {
   return new Promise((resolve) => {
     currentDialogResolve = resolve;
@@ -57,11 +68,13 @@ export function showCustomPrompt(message, defaultValue = "", title = "Enter Name
       }
     }, 50);
 
+    /** Validates and submits the trimmed prompt input, or resolves null if blank. */
     const handleConfirm = () => {
       const val = customDialogInput ? customDialogInput.value.trim() : "";
       closeCustomDialog(val || null);
     };
 
+    /** Submits on Enter or cancels on Escape inside the prompt input. */
     const handleKeydown = (e) => {
       if (e.key === "Enter") {
         e.preventDefault();
@@ -77,6 +90,13 @@ export function showCustomPrompt(message, defaultValue = "", title = "Enter Name
   });
 }
 
+/**
+ * Opens an in-app confirmation modal (avoiding native confirm dialogs) with optional danger styling.
+ * @param {string} message - Confirmation message.
+ * @param {string} [title="Confirm Action"] - Modal heading.
+ * @param {boolean} [isDanger=false] - Styles the confirm button as a destructive action when true.
+ * @returns {Promise<boolean>} True if confirmed, false if cancelled.
+ */
 export function showCustomConfirm(message, title = "Confirm Action", isDanger = false) {
   return new Promise((resolve) => {
     currentDialogResolve = resolve;
@@ -121,6 +141,13 @@ export function showCustomConfirm(message, title = "Confirm Action", isDanger = 
   });
 }
 
+/**
+ * Opens an in-app alert modal (avoiding native alert dialogs) styled by notification severity.
+ * @param {string} message - Alert message.
+ * @param {string} [title="Notification"] - Modal heading.
+ * @param {"info"|"success"|"warning"|"error"} [type="info"] - Visual icon/theme variant.
+ * @returns {Promise<boolean|undefined>} Resolves when dismissed.
+ */
 export function showCustomAlert(message, title = "Notification", type = "info") {
   return new Promise((resolve) => {
     currentDialogResolve = resolve;
@@ -173,6 +200,9 @@ export function showCustomAlert(message, title = "Notification", type = "info") 
   });
 }
 
+/**
+ * Registers close, cancel, and backdrop handlers for the custom dialog modal and exposes window globals.
+ */
 export function initDialogs() {
   const customDialogModal = document.getElementById("customDialogModal");
   const customDialogClose = document.getElementById("customDialogClose");

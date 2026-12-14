@@ -13,6 +13,11 @@ import { state, updateStatus } from "./state.js";
 import { frameCameraOnExtent } from "./camera.js";
 import { syncFolderDropdowns } from "../ui/infoPanel.js";
 
+/**
+ * Format a snake_case survey identifier into a Title Case display label.
+ * @param {string} rawId - Raw survey key (e.g. "november_2026").
+ * @returns {string} Formatted survey title, or `"Selected Survey"` if empty.
+ */
 export function formatSurveyTitle(rawId) {
   if (!rawId) return "Selected Survey";
   return rawId
@@ -20,6 +25,12 @@ export function formatSurveyTitle(rawId) {
     .replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
+/**
+ * Display a glassmorphism modal when an explicitly requested survey lacks 3D terrain data.
+ * Hides tool panels and offers actions to switch to the latest 3D survey or close back to 2D via `CLOSE_3D_VIEWER`.
+ * @param {string} surveyId - Requested survey identifier without 3D models.
+ * @param {string} folderName - Project folder name.
+ */
 export function showSurveyNotAvailableUI(surveyId, folderName) {
   const formatted = formatSurveyTitle(surveyId);
   updateStatus("3D model not available");
@@ -73,7 +84,7 @@ export function showSurveyNotAvailableUI(surveyId, folderName) {
       </p>
       <div style="display: flex; flex-direction: column; gap: 10px;">
         <button id="btnSwitchToLatest3D" style="width: 100%; padding: 12px 20px; border-radius: 12px; border: none; background: linear-gradient(135deg, #5e19ea, #8b5cf6); color: #ffffff; font-size: 13px; font-weight: 600; cursor: pointer; box-shadow: 0 4px 16px rgba(94, 25, 234, 0.4); transition: transform 0.15s ease;">
-          View Latest 3D Survey (October 2026) →
+          View Latest 3D Survey (November 2026) →
         </button>
         <button id="btnStayOn2D" style="width: 100%; padding: 10px 20px; border-radius: 12px; border: 1px solid rgba(255, 255, 255, 0.18); background: rgba(255, 255, 255, 0.04); color: #cbd5e1; font-size: 12.5px; font-weight: 500; cursor: pointer; transition: background 0.15s ease;">
           Return to 2D Map
@@ -84,7 +95,7 @@ export function showSurveyNotAvailableUI(surveyId, folderName) {
 
   document.getElementById("btnSwitchToLatest3D")?.addEventListener("click", () => {
     const url = new URL(window.location.href);
-    url.searchParams.set("survey", "october_2026");
+    url.searchParams.set("survey", "november_2026");
     window.location.href = url.toString();
   });
 
@@ -101,12 +112,20 @@ export function showSurveyNotAvailableUI(surveyId, folderName) {
   });
 }
 
+/**
+ * Load a project's Giro3D map, elevation, and orthophoto layers, frame the camera, and restore active overlays.
+ * Uses fresh `GeoTIFFSource` instances for clean WebGL binding and skips survey/folder resets when `extentOverride` is given for ROI clipping.
+ * @param {object} project - Resolved project and survey configuration.
+ * @param {Extent|null} [extentOverride=null] - Optional ROI extent overriding the survey's full extent.
+ * @returns {Promise<void>}
+ */
 export async function loadProject(project, extentOverride = null) {
   try {
     updateStatus("Cleaning up previous project...");
 
     if (!extentOverride) {
       if (project) state.activeProject = project;
+      document.dispatchEvent(new Event('workspace-survey'));
       state.knownProfileFolders.clear();
       state.knownVolumeFolders.clear();
       state.sessionCreatedProfileFolders.clear();
@@ -127,14 +146,16 @@ export async function loadProject(project, extentOverride = null) {
 
     const extent = extentOverride || new Extent(giroCrs, ...project.extent);
 
+    const fillHoles = Boolean(project?.fillElevationHoles);
     const map = new Map({
       extent,
       lighting: false,
       side: DoubleSide,
-      discardNoData: true,
+      discardNoData: !fillHoles,
+      backgroundColor: 0x000000,
+      backgroundOpacity: fillHoles ? 0 : 1,
       maxSubdivisionLevel: 14,
     });
-    map.backgroundColor = 0x1e2229;
     instance.add(map);
     state.map = map;
 
@@ -169,7 +190,9 @@ export async function loadProject(project, extentOverride = null) {
       name: "Elevation",
       extent,
       source: project.elevationSource,
-      noDataOptions: { replaceNoData: true },
+      noDataOptions: fillHoles
+        ? { replaceNoData: true, alpha: 1, maxSearchDistance: 500 }
+        : { replaceNoData: true },
       minmax: { min: 0, max: 4000 },
       colorMap: slopeColorMap,
     });
@@ -201,6 +224,7 @@ export async function loadProject(project, extentOverride = null) {
       console.error("Failed to load Ortho layer (Check S3 404/403 errors):", err);
     }
 
+    if (map === state.map) document.dispatchEvent(new CustomEvent("workspace-map", { detail: { map, project } }));
     // Terrain elevation range -> drives contour range readout
     const minMax = map.getElevationMinMax();
     console.log("Elevation MinMax:", minMax);
@@ -214,6 +238,9 @@ export async function loadProject(project, extentOverride = null) {
 
     // Frame the camera on the loaded extent (accounting for left flyout panel)
     frameCameraOnExtent(extent, extentOverride);
+
+    // Apply project default vertical exaggeration (keeping 1.0x for mining audits, 2.5x for Satellite Photogrammetry)
+    applyTerrainExaggeration(project?.defaultExaggeration ?? state.terrainExaggeration ?? 1.0);
 
     updateStatus("Ready");
     instance.notifyChange();
@@ -244,3 +271,42 @@ export async function loadProject(project, extentOverride = null) {
 
 // Window attachment
 window.loadProject = loadProject;
+
+/**
+ * Apply visual vertical exaggeration (1.0x–5.0x) on the Giro3D terrain shader and tile heightmaps
+ * without altering true geographic horizontal coordinates.
+ * @param {number|string} rawScale - Requested vertical scale factor, clamped to `[1.0, 5.0]`.
+ */
+export function applyTerrainExaggeration(rawScale) {
+  const scale = Math.max(1.0, Math.min(5.0, parseFloat(rawScale) || 1.0));
+  state.terrainExaggeration = scale;
+
+  const slider = document.getElementById("terrainExaggerationSlider");
+  const valLabel = document.getElementById("terrainExaggerationVal");
+  if (slider) slider.value = scale.toFixed(1);
+  if (valLabel) valLabel.textContent = `${scale.toFixed(1)}x`;
+
+  if (state.map) {
+    state.map._elevationScaling = scale;
+    state.map.traverseTiles(tile => {
+      tile.setVerticalScaling(scale);
+      if (tile._heightMap?.payload) {
+        tile._heightMap.payload.verticalScaling = scale;
+      }
+    });
+    state.instance?.notifyChange(state.map);
+    state.instance?.notifyChange();
+  }
+}
+
+/**
+ * Wire the vertical exaggeration slider UI to `applyTerrainExaggeration` and expose it on `window`.
+ */
+export function initTerrainExaggerationUI() {
+  const slider = document.getElementById("terrainExaggerationSlider");
+  slider?.addEventListener("input", (e) => {
+    applyTerrainExaggeration(e.target.value);
+  });
+
+  window.applyTerrainExaggeration = applyTerrainExaggeration;
+}

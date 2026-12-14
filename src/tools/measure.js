@@ -7,7 +7,11 @@ import { resetRoiState } from "./roiState.js";
 import { clearAllLeftPanelState } from "../services/clearState.js";
 import { updateProfileHoverSvg, clearProfilePinnedPoint } from "./profile.js";
 
-/** Clear the current measurement overlay + points */
+/**
+ * Hides active measurement SVG overlays, clears comparison datasets from charts,
+ * and resets stored measurement endpoints and pinned profile state.
+ * @returns {void}
+ */
 export function clearMeasure() {
   const measureSvg = document.getElementById("measureSvg");
   const measureSvgPolylineHalo = document.getElementById("measureSvgPolylineHalo");
@@ -46,7 +50,11 @@ export function clearMeasure() {
   clearProfilePinnedPoint();
 }
 
-/** Redraw the measurement line so it "sticks" to the terrain as the camera moves */
+/**
+ * Reprojects active measurement endpoints or draped profile vertices into screen-space SVG coordinates.
+ * Hides elements behind the camera (`isBehind` / `z > 1`) and suppresses overlays during multi-select reports.
+ * @returns {void}
+ */
 export function updateMeasureSvg() {
   const measureSvg = document.getElementById("measureSvg");
   const measureSvgStart = document.getElementById("measureSvgStart");
@@ -160,7 +168,11 @@ export function updateMeasureSvg() {
   updateProfileHoverSvg();
 }
 
-/** Initialize Simple Measurement Tool DOM event bindings */
+/**
+ * Binds DOM event listeners for the simple 3D distance measurement tool
+ * and exposes `clearMeasure` and `updateMeasureSvg` on `window`.
+ * @returns {void}
+ */
 export function initMeasureUI() {
   const measureSimpleHeader = document.getElementById("measureSimpleHeader");
   const measureSimpleCarrot = document.getElementById("measureSimpleCarrot");

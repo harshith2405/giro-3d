@@ -9,7 +9,11 @@ let customRanges = [
   { min: 15, max: 30, color: "#eab308" }
 ];
 
-/** Read the exact numbers & colors currently in the DOM inputs */
+/**
+ * Reads the live custom slope degree intervals and colors from DOM inputs into state.
+ * Prefers the info panel container over the flyout so active edits aren't overwritten.
+ * @returns {Array<{min: number, max: number, color: string}>} Current custom slope ranges.
+ */
 export function getLiveCustomRanges() {
   const container = document.getElementById("infoCustomHeatmapRanges") || document.getElementById("customHeatmapRanges");
   if (!container || container.children.length === 0) return customRanges;
@@ -37,7 +41,10 @@ export function getLiveCustomRanges() {
   return customRanges;
 }
 
-/** Render custom degree range input rows in both the flyout and info panels */
+/**
+ * Rebuilds the custom degree range input rows in both the flyout and info panel containers.
+ * Binds live change/delete handlers that re-apply the slope color map when active.
+ */
 export function renderCustomRanges() {
   const containers = [
     document.getElementById("customHeatmapRanges"),
@@ -167,7 +174,11 @@ export function renderCustomRanges() {
   });
 }
 
-/** Set the active slope heatmap mode (predefined, haulroad, custom) */
+/**
+ * Switches the active slope heatmap mode and updates radio buttons, panels, and LUT colors.
+ * Uses a 256-entry LUT for haulroad/custom thresholds and a 5-entry LUT for predefined mode.
+ * @param {"predefined"|"haulroad"|"custom"} mode - Target heatmap visualization mode.
+ */
 export function setHeatmapMode(mode) {
   const predefinedHeatmapUI = document.getElementById("predefinedHeatmapUI");
   const haulroadHeatmapUI = document.getElementById("haulroadHeatmapUI");
@@ -229,6 +240,9 @@ export function setHeatmapMode(mode) {
   }
 }
 
+/**
+ * Appends a new 15° custom slope interval (clamped at 90°) and refreshes the heatmap if active.
+ */
 export function handleAddHeatmapRange() {
   getLiveCustomRanges();
   const lastMax = customRanges.length > 0 ? customRanges[customRanges.length - 1].max : 0;
@@ -242,6 +256,11 @@ export function handleAddHeatmapRange() {
   }
 }
 
+/**
+ * Validates non-overlapping custom degree intervals and applies a 256-entry 0°–90° LUT to the elevation layer.
+ * Uncovered degree bands receive opacity 0 so terrain outside custom ranges stays transparent.
+ * @param {boolean} [showFeedback=true] - Flash confirmation styling on the Apply buttons.
+ */
 export function handleApplyCustomHeatmap(showFeedback = true) {
   const errorEls = [
     document.getElementById("customHeatmapError"),
@@ -338,7 +357,10 @@ export function handleApplyCustomHeatmap(showFeedback = true) {
   }
 }
 
-/** Render and download high-resolution PNG with embedded slope safety legend */
+/**
+ * Composites the 3D WebGL canvas with a mode-specific slope safety legend and downloads a PNG.
+ * Waits 100ms after notifyChange() so the latest rendered frame is available to drawImage.
+ */
 export function downloadHeatmapPng() {
   const statusEl = document.getElementById("heatmapExportStatus");
   if (statusEl) { statusEl.classList.remove("hidden"); statusEl.textContent = "Rendering image with safety legend..."; }
@@ -432,7 +454,9 @@ export function downloadHeatmapPng() {
   }, 100);
 }
 
-/** Initialize Slope Heatmap UI and controls */
+/**
+ * Initializes slope heatmap UI listeners, opacity sliders, mode toggles, and window exports.
+ */
 export function initSlopeHeatmapUI() {
   const btnEnableHeatmap = document.getElementById("btnEnableHeatmap");
   const btnDisableHeatmap = document.getElementById("btnDisableHeatmap");
@@ -444,6 +468,10 @@ export function initSlopeHeatmapUI() {
   const infoApplyCustomHeatmap = document.getElementById("infoApplyCustomHeatmap");
   const btnDownloadHeatmapPng = document.getElementById("btnDownloadHeatmapPng");
 
+  /**
+   * Syncs flyout/info opacity sliders and updates the active LUT opacity array (256 vs 5 entries).
+   * @param {Event} e - Range slider input event.
+   */
   const handleHeatmapOpacityInput = (e) => {
     const val = parseFloat(e.target.value);
     const infoVal = document.getElementById("infoHeatmapOpacityVal");

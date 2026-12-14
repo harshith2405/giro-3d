@@ -1,3 +1,6 @@
+import { currentBoundaryMethod } from "./currentVolumeBoundary.js";
+import { primaryGroundVolume } from "./volume.js";
+import { loadPrimaryAreas, primaryPairKey, savePrimaryAreas } from "../services/primaryAreas.js";
 // src/tools/heatmap.js
 // IBM Multi-Temporal Elevation Difference Heatmap (ΔZ), COG Streaming & Solid Shaders
 
@@ -16,16 +19,24 @@ import { updateElevationProfile } from "./profile.js";
 import { generateMiningVolumePDFReport } from "../services/miningReport.js";
 import {
   detectCutFillZones,
+  previewPrimaryEdges,
+  proposePrimaryVolumeBoundary,
+  togglePrimaryExtension,
+  applyPrimaryEdges,
   updateIbmZonesSvg,
-  selectIbmZone,
+  handleIbmZoneClick,
+  renameIbmZone,
   applyIbmZoneFilters,
   flyToIbmZone,
-  exportZoneToKml,
   exportAllZonesToKml,
   exportAllZonesToPdf
 } from "./zoneDetection.js";
 
-/** Populate past survey dropdown lists for IBM multi-temporal comparisons */
+/**
+ * Populate past survey dropdown lists for IBM multi-temporal comparisons.
+ * Excludes the active survey (normalized without `_2026`) to prevent self-comparison,
+ * and clears stale Primary zones when the selected survey pair changes.
+ */
 export function populateIbmSurveys() {
   const profileSelect = document.getElementById("ibmProfilePastSurveySelect");
   const heatmapSelect = document.getElementById("ibmHeatmapPastSurveySelect");
@@ -33,16 +44,17 @@ export function populateIbmSurveys() {
   if (!profileSelect || !heatmapSelect) return;
 
   const urlParams = new URLSearchParams(window.location.search);
-  const activeSurveyId = (state.activeProject?.surveyId || urlParams.get("survey") || "october_2026").toLowerCase();
+  const activeSurveyId = (state.activeProject?.surveyId || urlParams.get("survey") || "november_2026").toLowerCase();
   const activeBaseKey = activeSurveyId.replace(/_2026$/, "");
 
+  const previousKey = zonesSelect?.value;
   const allSurveys = chattibhariatuConfig.surveys || {};
 
   profileSelect.innerHTML = '<option value="">Select past survey to compare...</option>';
   heatmapSelect.innerHTML = '<option value="">Select past survey...</option>';
   if (zonesSelect) zonesSelect.innerHTML = '<option value="">Select past survey to compare...</option>';
 
-  const surveyOrder = ["october_2026", "september_2026", "august_2026", "july_2026", "june_2026", "may_2026"];
+  const surveyOrder = ["november_2026", "october_2026", "september_2026", "august_2026", "july_2026", "june_2026", "may_2026"];
   let firstPastKey = null;
 
   surveyOrder.forEach(key => {
@@ -81,20 +93,34 @@ export function populateIbmSurveys() {
     if (zonesSelect && !zonesSelect.value) zonesSelect.value = firstPastKey;
   }
 
+  if (previousKey && Array.from(profileSelect.options).some(option => option.value === previousKey)) {
+    profileSelect.value = heatmapSelect.value = previousKey;
+    if (zonesSelect) zonesSelect.value = previousKey;
+  }
+  if (state.activeProject && zonesSelect?.value && state.ibmPrimaryPair &&
+      state.ibmPrimaryPair !== primaryPairKey(state.activeProject, zonesSelect.value)) {
+    document.getElementById("btnIbmClearZones")?.click();
+  }
+
   // Cross-tool synchronization across all IBM survey dropdowns
   document.querySelectorAll(".ibm-survey-synced-select").forEach(sel => {
-    sel.addEventListener("change", (e) => {
+    sel.onchange = e => {
       const val = e.target.value;
       document.querySelectorAll(".ibm-survey-synced-select").forEach(other => {
         if (other !== e.target && other.value !== val) {
           other.value = val;
         }
       });
-    });
+      if (state.ibmPrimaryPair && state.activeProject && state.ibmPrimaryPair !== primaryPairKey(state.activeProject, val)) {
+        document.getElementById("btnIbmClearZones")?.click();
+      }
+    };
   });
 }
 
-/** Clear active IBM path profile comparison state */
+/**
+ * Clear active IBM path profile comparison state and reset related UI controls.
+ */
 export function clearIbmProfileComparison() {
   state.isIbmProfileComparison = false;
   state.ibmComparisonPastSurveyKey = null;
@@ -118,7 +144,13 @@ export function clearIbmProfileComparison() {
   setLiveGuidance(null, null);
 }
 
-/** Render ΔZ heatmap pixel data onto high-speed HTML5 Canvas with 100% solid opacity */
+/**
+ * Render ΔZ heatmap pixel data onto the offscreen canvas using solid cut/fill ramps.
+ * Out-of-range and masked pixels receive alpha=0 to stay fully transparent on terrain.
+ * @param {string} [filterType="all"] - Range/category filter ("all", "1-2m", "2-5m", "5m+", "cut", "fill", "custom").
+ * @param {number|null} [customMin=null] - Minimum |ΔZ| threshold in meters.
+ * @param {number|null} [customMax=null] - Maximum |ΔZ| threshold in meters.
+ */
 export function renderDifferenceHeatmapCanvas(filterType = "all", customMin = null, customMax = null) {
   if (!state.cachedDiffHeatmapData || !state.diffCanvas) return;
 
@@ -223,7 +255,11 @@ export function renderDifferenceHeatmapCanvas(filterType = "all", customMin = nu
   }
 }
 
-/** Refresh the Giro3D ColorLayer with flipY: false and proper opacity */
+/**
+ * Replace the Giro3D ΔZ ColorLayer from the cached canvas and reveal the floating HUD.
+ * Preserves `flipY: false` so top-down canvas rows align with Giro3D geographic extents.
+ * @returns {Promise<void>}
+ */
 export async function refreshDiffLayerOnMap() {
   const map = state.map;
   if (!state.cachedDiffHeatmapData || !state.diffCanvas || !map) return;
@@ -258,12 +294,10 @@ export async function refreshDiffLayerOnMap() {
 }
 
 /**
- * Computes mining cut/fill volumes based on:
- * 1. Multi-temporal Digital Elevation Model of Difference (DoD) between Present & Previous Surveys
- * 2. Minimum Level of Detection (T) threshold filtering to eliminate sub-meter drone survey noise
- * 3. Exact volumetric accounting: Cut = Excavation (ΔZ < -T), Fill = Dumping (ΔZ > T), Net = Cut - Fill
- * @param {number} threshold - Minimum Level of Detection (T) in meters.
- * @returns {Object|null} Volumetric metrics object.
+ * Compute mining cut/fill volumetric metrics from the cached DoD elevation grid.
+ * Clamps the Level of Detection threshold to >= 0.1 m to suppress sub-meter survey noise.
+ * @param {number} [threshold=0.5] - Minimum Level of Detection (T) in meters.
+ * @returns {Object|null} Volumetric metrics summary, or null when no valid cells exist.
  */
 export function computeVolumetricMetrics(threshold = 0.5) {
   if (!state.cachedDiffHeatmapData) return null;
@@ -384,7 +418,7 @@ export function computeVolumetricMetrics(threshold = 0.5) {
     isNetDumped,
     absNetVolume,
     meanDiff: sumDeltaZ / validCount,
-    currentSurveyName: state.activeProject?.displayName || "October 2026",
+    currentSurveyName: state.activeProject?.displayName || "November 2026",
     pastSurveyName: pastSurvey?.displayName || pastSurveyKey
   };
 
@@ -393,8 +427,8 @@ export function computeVolumetricMetrics(threshold = 0.5) {
 }
 
 /**
- * Updates the Mining Volumetric Audit card UI with freshly calculated metrics.
- * @param {Object} metrics - Computed volumetric metrics.
+ * Update the Mining Volumetric Audit card UI with calculated cut/fill metrics.
+ * @param {Object|null} metrics - Computed volumetric metrics, or null to hide the card.
  */
 export function renderVolumetricAuditCard(metrics) {
   const card = document.getElementById("ibmVolumetricAuditCard");
@@ -462,14 +496,19 @@ export function renderVolumetricAuditCard(metrics) {
 }
 
 /**
- * Shared helper: Streams COG rasters and computes ΔZ difference grid if not cached.
+ * Stream current and past COG elevation overviews and compute a cached ΔZ grid.
+ * Falls back to overview level 6 on fetch error and ignores elevations outside 300–1500 m.
+ * @param {string} pastSurveyKey - Key of the past survey in `chattibhariatuConfig.surveys`.
+ * @param {((status: string) => void)|null} [onProgress=null] - Optional progress message callback.
+ * @returns {Promise<Object>} Cached difference grid and terrain metadata.
  */
 export async function ensureDiffHeatmapData(pastSurveyKey, onProgress = null) {
-  if (state.cachedDiffHeatmapData && state.cachedDiffHeatmapData.pastSurveyKey === pastSurveyKey) {
+  const currentElevationUrl = state.activeProject?.elevationUrl;
+  if (state.cachedDiffHeatmapData?.pastSurveyKey === pastSurveyKey &&
+      state.cachedDiffHeatmapData.currentElevationUrl === currentElevationUrl) {
     return state.cachedDiffHeatmapData;
   }
 
-  const currentElevationUrl = state.activeProject?.elevationUrl;
   const pastSurveyInfo = chattibhariatuConfig.surveys?.[pastSurveyKey];
   if (!pastSurveyInfo || !pastSurveyInfo.elevationUrl) {
     throw new Error("Selected past survey does not have valid elevation data.");
@@ -629,6 +668,11 @@ export async function ensureDiffHeatmapData(pastSurveyKey, onProgress = null) {
     validMask,
     currentElevs,
     pastElevs,
+    currentElevationUrl,
+    currentTerrain: {
+      width: W1, height: H1, bbox: currentBbox, elevations: currentRaster,
+      noData: currentImg.getGDALNoData()
+    },
     pastSurveyKey
   };
 
@@ -641,7 +685,12 @@ export async function ensureDiffHeatmapData(pastSurveyKey, onProgress = null) {
   return state.cachedDiffHeatmapData;
 }
 
-/** Compute total-map sub-meter ΔZ difference grid from S3 GeoTIFF rasters */
+/**
+ * Compute and display the total-map ΔZ heatmap and volumetric audit for a past survey.
+ * Disables vector zone overlays to keep continuous heatmap and polygon views mutually exclusive.
+ * @param {string} pastSurveyKey - Key of the past survey to compare against.
+ * @returns {Promise<void>}
+ */
 export async function computeDifferenceHeatmap(pastSurveyKey) {
   const ibmHeatmapLoadingIndicator = document.getElementById("ibmHeatmapLoadingIndicator");
   const ibmHeatmapLoadingText = document.getElementById("ibmHeatmapLoadingText");
@@ -693,8 +742,10 @@ export async function computeDifferenceHeatmap(pastSurveyKey) {
 }
 
 /**
- * Dedicated Autonomous Cut & Fill Mining Volumes Identifier (Vector Zones)
- * Renders ONLY crisp, glowing vector polygon boundaries directly over the clean satellite orthophoto.
+ * Detect Cut & Fill mining volume zones over the clean orthophoto terrain.
+ * Removes any active heatmap layer and aborts if project or survey selection changes mid-fetch.
+ * @param {string} pastSurveyKey - Key of the past survey to compare against.
+ * @returns {Promise<void>}
  */
 export async function computeMiningVolumes(pastSurveyKey) {
   const zonesLoadingIndicator = document.getElementById("ibmZonesLoadingIndicator");
@@ -716,15 +767,33 @@ export async function computeMiningVolumes(pastSurveyKey) {
       state.instance.notifyChange();
     }
 
-    await ensureDiffHeatmapData(pastSurveyKey, text => {
+    const project = state.activeProject;
+    const pair = primaryPairKey(project, pastSurveyKey);
+    const data = await ensureDiffHeatmapData(pastSurveyKey, text => {
       if (zonesLoadingText) zonesLoadingText.textContent = text;
     });
 
-    if (zonesLoadingText) zonesLoadingText.textContent = "Extracting Cut & Fill polygons & eliminating noise...";
+    let primary = null;
+    try {
+      primary = await loadPrimaryAreas(project, pastSurveyKey, data);
+    } catch (error) {
+      console.error("Failed to load Primary areas:", error);
+    }
 
-    // Auto-detect spatial Cut & Fill vector zones with active height threshold
-    const zoneThreshold = state.ibmZoneThreshold != null ? state.ibmZoneThreshold : 1.5;
-    detectCutFillZones(state.cachedDiffHeatmapData, { threshold: zoneThreshold, minArea: 500, minVolume: 250 });
+    if (project !== state.activeProject) return;
+    const currentPast = document.getElementById("ibmZonesPastSurveySelect")?.value;
+    if (currentPast && currentPast !== pastSurveyKey) return;
+    if (state.ibmPrimaryPair !== pair) {
+      state.ibmPrimaryFilters = null;
+      document.getElementById("primaryMinArea").value = 0;
+      document.getElementById("primaryMinVolume").value = 0;
+    }
+    state.ibmPrimaryPair = pair;
+    state.ibmPrimaryRecord = primary;
+    document.getElementById("edgeHeight").value = primary?.edge ?? 1;
+
+    if (zonesLoadingText) zonesLoadingText.textContent = "Extracting Cut & Fill polygons & eliminating noise...";
+    detectCutFillZones(data, { threshold: state.ibmZoneThreshold, minArea: 500, minVolume: 250 });
 
     state.isIbmZonesVisible = true;
     updateIbmZonesSvg();
@@ -743,29 +812,105 @@ export async function computeMiningVolumes(pastSurveyKey) {
 }
 
 /**
- * Renders the detected Cut/Fill zones list inside the IBM left panel.
+ * Sync the "Add to primary" button and KML/PDF export labels with checked zone counts.
+ * @param {Array<Object>} zones - Currently visible zone objects.
  */
-export function renderIbmZonesList() {
+function updatePromoteButton(zones) {
+  const count = zones.filter(z => z.checked).length;
+  for (const format of ["Kml", "Pdf"]) {
+    const label = document.querySelector("#btnExportAllZones" + format + " span:last-child");
+    const selected = state.ibmAreaTab !== "primary" && count > 0;
+    if (label) label.textContent = (selected ? "Selected " : "Export ") + format.toUpperCase();
+  }
+  const button = document.getElementById("areaPromote");
+  button.disabled = count === 0 || !state.ibmPrimaryRecord;
+  button.textContent = count ? "Add to primary (" + count + ")" : "Add to primary";
+}
+
+/**
+ * Render the Cut/Fill zones list, KPI summary, and Primary review controls in the left panel.
+ * Skips DOM rebuild while a Primary name input is focused so autosave never interrupts typing.
+ * @param {boolean} [revealSelection=false] - Whether to expand and scroll to the selected card.
+ * @param {string|undefined} [revealId=state.selectedIbmZone?.id] - Zone ID to scroll into view.
+ */
+export function renderIbmZonesList(revealSelection = false, revealId = state.selectedIbmZone?.id) {
   const container = document.getElementById("ibmZonesContainer");
   const countBadge = document.getElementById("ibmZonesCountBadge");
   const cardsList = document.getElementById("ibmZonesCardsList");
-  const presetLabel = document.getElementById("ibmActivePresetLabel");
+
   if (!container || !cardsList) return;
 
   const zones = state.ibmDetectedZones || [];
-  if (zones.length === 0) {
-    container.classList.add("hidden");
-    return;
-  }
-
+  const primary = state.ibmAreaTab === "primary";
+  const panel = document.getElementById("ibmAreaPanel");
+  panel.hidden = !state.ibmAllDetectedZones;
+  if (panel.hidden) return;
   container.classList.remove("hidden");
-  const filter = state.ibmZoneFilter || "all";
-  const filtered = zones.filter(z => {
-    if (filter === "cut") return z.type === "cut";
-    if (filter === "fill") return z.type === "fill";
-    return true;
+  const record = state.ibmPrimaryRecord;
+  const edgePreview = primary && state.ibmEdgePreview;
+  const primaryCount = edgePreview ? edgePreview.areas.length : record?.zones?.length || 0;
+  const saveStatus = document.getElementById("primarySaveStatus");
+  saveStatus.textContent = record ? record.status : "Could not load Primary areas. Run Detect Change to retry.";
+  document.getElementById("primarySaveRetry").hidden = !record?.failed;
+  document.querySelectorAll("#ibmZonesContainer .zone-sliders, #ibmZonesContainer .zone-display").forEach(control => {
+    control.classList.toggle("hidden", primary);
   });
-
+  const status = document.getElementById("areaStatus");
+  status.textContent = zones.length ? (primary ? "" : state.ibmPromotionMessage || "") : primary ? (primaryCount ? "No primary areas match the current filters." : "Select detected areas to add here.") : "No areas match the current filters.";
+  document.getElementById("areaDetected").setAttribute("aria-pressed", String(!primary));
+  document.getElementById("areaPrimary").setAttribute("aria-pressed", String(primary));
+  document.getElementById("areaPrimary").textContent = "Primary (" + primaryCount + ")";
+  document.getElementById("areaPromote").hidden = primary;
+  updatePromoteButton(zones);
+  document.getElementById("primaryResetFilters").hidden = !primary || !primaryCount || zones.length > 0 ||
+    !(state.ibmPrimaryFilters?.minArea || state.ibmPrimaryFilters?.minVolume);
+  const edgeControls = document.getElementById("edgeControls");
+  const edgeStatus = document.getElementById("primaryEdgeStatus");
+  edgeStatus.textContent = "";
+  document.getElementById("edgeReview").hidden = !edgePreview;
+  const reviewList = document.getElementById("primaryExtensionReview");
+  reviewList.replaceChildren();
+  let hasPatches = false;
+  for (const zone of edgePreview?.sources || []) {
+    const patches = edgePreview.reviews.get(zone.id)?.patches || [];
+    patches.forEach((patch, index) => {
+      hasPatches = true;
+      const label = document.createElement("label");
+      const checkbox = document.createElement("input");
+      checkbox.type = "checkbox";
+      checkbox.checked = patch.included;
+      checkbox.onchange = () => {
+        try {
+          togglePrimaryExtension(zone, index, checkbox.checked);
+        } catch (error) {
+          checkbox.checked = patch.included;
+          edgeStatus.textContent = error.message;
+        }
+      };
+      const text = document.createElement("span");
+      text.textContent = "Include extension " + (index + 1) + " · " + (zone.customName || zone.title) +
+        " · " + Math.round(patch.geometry.area).toLocaleString() + " m²";
+      label.title = "Narrow connection at " + patch.height.toFixed(2) + " m. " +
+        patch.initial + " cells joined, then " + patch.next + " more at the next step.";
+      const row = document.createElement("div");
+      const locate = document.createElement("button");
+      locate.type = "button";
+      locate.textContent = "Locate";
+      locate.onclick = () => flyToIbmZone(patch.geometry);
+      label.append(checkbox, text);
+      row.append(label, locate);
+      reviewList.append(row);
+    });
+  }
+  if (edgePreview?.merges?.length) {
+    const count = edgePreview.merges.length;
+    edgeStatus.textContent = count === 1 ? "1 merge ready to apply." : count + " merges ready to apply.";
+  }
+  if (hasPatches) edgeStatus.textContent += (edgeStatus.textContent ? " " : "") +
+    "Check the amber extensions to include, then apply.";
+  document.getElementById("edgeApply").textContent =
+    edgePreview?.merges?.length ? "Apply edges and merges" : hasPatches ? "Apply reviewed edges" : "Apply to primary";
+  const filtered = zones;
   const cutCount = filtered.filter(z => z.type === "cut").length;
   const fillCount = filtered.filter(z => z.type === "fill").length;
 
@@ -783,6 +928,11 @@ export function renderIbmZonesList() {
   const sumCut = filtered.filter(z => z.type === "cut").reduce((acc, z) => acc + (z.volume || 0), 0);
   const sumFill = filtered.filter(z => z.type === "fill").reduce((acc, z) => acc + (z.volume || 0), 0);
   const sumNet = sumCut - sumFill;
+  /**
+   * Format an absolute volume in m³, k m³, or M m³ for the summary strip.
+   * @param {number} v - Volume in cubic meters.
+   * @returns {string}
+   */
   const fmtVol = (v) => {
     const abs = Math.abs(v);
     if (abs >= 1e6) return `${(abs / 1e6).toFixed(2)}M m³`;
@@ -799,18 +949,16 @@ export function renderIbmZonesList() {
     sumNetEl.style.color = sumNet >= 0 ? "#7c3aed" : "#dc2626";
   }
 
-  if (presetLabel) {
-    const p = state.ibmZonePreset || "1000m";
-    if (p === "top5") presetLabel.textContent = "Top 5 Major";
-    else if (p === "top10") presetLabel.textContent = "Top 10 Major";
-    else if (p === "1000m") presetLabel.textContent = "≥ 1,000 m²";
-    else if (p === "2500m") presetLabel.textContent = "≥ 2,500 m²";
-    else if (p === "all") presetLabel.textContent = "All Detected";
-    else if (p === "custom") presetLabel.textContent = `≥ ${state.ibmMinAreaFilter || 1000} m²`;
-  }
-
   const selectedId = state.selectedIbmZone?.id || null;
 
+  const focused = document.activeElement;
+  // Autosave can finish while the user is typing in a Primary name.
+  if (primary && cardsList.contains(focused) && focused.matches(".ibm-area-name-input")) return;
+  const scrollTop = cardsList.scrollTop;
+  const openEditorId = cardsList.querySelector(".ibm-area-edit[open]")?.closest(".ibm-zone-card")?.dataset.zoneId;
+  const openEditorArea = edgePreview?.leaders?.get(openEditorId) || openEditorId;
+  const restoreEdgeFocus = edgeControls.contains(focused);
+  if (cardsList.contains(edgeControls)) document.getElementById("primaryEdgeControlsHome").append(edgeControls);
   cardsList.innerHTML = filtered.map(z => {
     const isCut = z.type === "cut";
     const isSelected = selectedId === z.id;
@@ -823,36 +971,172 @@ export function renderIbmZonesList() {
     const badgeBg = isCut ? "#7c3aed" : "#dc2626";
     const sign = isCut ? "+" : "-";
 
+    const original = edgePreview ? record.zones.find(area => area.id === z.id) : null;
+    const sourceCount = primary ? z.sourceAreas?.length : 0;
+    const editable = primary && !edgePreview;
+    /**
+     * Round and locale-format numeric area/volume metrics for zone cards.
+     * @param {number} value - Numeric measurement value.
+     * @returns {string}
+     */
+    const fmt = value => Math.round(value).toLocaleString();
+    const title = document.createElement("span");
+    title.textContent = primary ? z.title : z.primaryAreaName || z.customName ||
+      `${isCut ? "Cut" : "Fill"} #${String(z.zoneIndex).padStart(2, "0")}`;
+    const surveys = document.createElement("span");
+    const showDetails = primary && isSelected;
+    if (showDetails) {
+      surveys.textContent = [z.currentSurvey, z.pastSurvey].filter(Boolean).map(label =>
+        String(label).replaceAll("_", " ").replace(/^./, first => first.toUpperCase())
+      ).join(" / ");
+    }
+    const current = z.currentVolume?.boundaryMethod === currentBoundaryMethod &&
+      !z.currentVolume.previousFootprint ? z.currentVolume : null;
+    const currentVolume = editable ? current
+      ? `<div class="ibm-current-volume"><span>Current volume</span> <strong>${fmt(isCut ? current.cutVolume : current.fillVolume)} m³</strong></div>`
+      : '<button type="button" class="ibm-calculate-volume" data-action="current-volume">Calculate current volume</button>'
+      : "";
+    const detail = showDetails ? `<div class="area-detail">
+      <div class="ibm-area-detail-heading">
+        <small>${surveys.innerHTML}</small>
+        <details class="ibm-area-edit" ${openEditorArea === z.id ? "open" : ""}>
+          <summary aria-label="Edit Primary area" title="Edit Primary area">
+            <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4z"></path>
+            </svg>
+          </summary>
+          <div class="ibm-edge-controls-slot"></div>
+          ${editable ? `<div class="ibm-manual-volume-actions">
+            <button type="button" data-action="manual-draw-volume">Draw area</button>
+            <button type="button" data-action="manual-upload-volume">Upload KML</button>
+          </div>` : ""}
+        </details>
+      </div>
+    </div>` : "";
     return `
-      <div class="ibm-zone-card ${isSelected ? 'active' : ''}" data-zone-id="${z.id}" style="display: flex; flex-direction: column; gap: 4px; padding: 7px 10px; background: ${bgCol}; border: 1.5px solid ${borderCol}; border-radius: 8px; cursor: pointer; transition: all 0.15s ease;">
+      <div class="ibm-zone-card ${isSelected ? 'active' : ''} ${z.checked ? 'is-checked' : ''}" data-zone-id="${z.id}" style="display: flex; flex-direction: column; gap: 4px; padding: 7px 10px; background: ${bgCol}; border: 1.5px solid ${borderCol}; border-radius: 8px; cursor: pointer; transition: all 0.15s ease;">
         <div style="display: flex; justify-content: space-between; align-items: center; gap: 4px;">
-          <strong style="font-size: 11px; color: #1e293b; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${z.title}</strong>
+          <strong style="font-size: 11px; color: #1e293b; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${!primary ? '<input class="ibm-area-select" type="checkbox" aria-label="Select area" ' + (z.checked ? 'checked' : '') + '> ' : ''}<span class="ibm-area-name" ${editable ? 'tabindex="0" title="Double-click to rename, or press F2"' : ''}>${title.innerHTML}</span>${!primary && z.primary ? ' <span class="ibm-primary-marker">(Primary)</span>' : ''}</strong>
           <div style="display: flex; align-items: center; gap: 4px; flex-shrink: 0;">
             <span class="ibm-zone-card-actions" style="display: flex; gap: 2px; opacity: ${isSelected ? '1' : '0'}; transition: opacity 0.15s;">
               <button type="button" class="btn-card-fly-zone" data-zone-id="${z.id}" title="Fly To Zone" style="background: #f1f5f9; border: 1px solid #cbd5e1; border-radius: 4px; padding: 1px 4px; font-size: 9.5px; cursor: pointer;">🎯</button>
-              <button type="button" class="btn-card-kml-zone" data-zone-id="${z.id}" title="Export Zone KML" style="background: #f1f5f9; border: 1px solid #cbd5e1; border-radius: 4px; padding: 1px 4px; font-size: 9.5px; cursor: pointer;">🗺️</button>
             </span>
+            ${editable ? '<button type="button" data-action="remove" title="Remove from Primary">Remove</button>' : ''}
             <span style="font-size: 8.5px; font-weight: 700; color: white; background: ${badgeBg}; padding: 1px 5px; border-radius: 4px;">${z.type.toUpperCase()}</span>
           </div>
         </div>
-        <div style="display: flex; justify-content: space-between; align-items: center; font-size: 10.5px; color: #64748b;">
-          <span><strong style="color: ${isCut ? '#7c3aed' : '#dc2626'};">${sign}${Number(z.volume).toLocaleString("en-US", { maximumFractionDigits: 0 })} m³</strong></span>
-          <span><strong>${Number(z.area).toLocaleString("en-US", { maximumFractionDigits: 0 })} m²</strong></span>
-          <span style="font-size: 9.5px; font-weight: 700; color: #334155; background: #f1f5f9; padding: 1px 5px; border-radius: 4px;">${sign}${z.maxRelief.toFixed(1)}m</span>
-        </div>
+        ${primary ? `<div style="display: flex; justify-content: space-between; align-items: center; font-size: 10.5px; color: #64748b;">
+          <span>Change volume <strong style="color: ${isCut ? '#7c3aed' : '#dc2626'};">${sign}${fmt(z.volume)} m³</strong></span>
+          ${showDetails ? "" : `<span>Area <strong>${fmt(z.area)} m²</strong></span>`}
+        </div>` : ""}
+        ${currentVolume}
+        ${sourceCount ? `<small>${sourceCount} touching areas merged</small>` : ""}
+        ${original && !sourceCount && !original.sourceAreas && original.area !== z.area
+          ? `<small>Before preview · ${fmt(original.area)} m² · ${fmt(original.volume)} m³</small>` : ""}
+        ${detail}
       </div>
     `;
   }).join("");
+  const edgeSlot = cardsList.querySelector(".ibm-edge-controls-slot");
+  if (edgeSlot) {
+    edgeSlot.append(edgeControls);
+    if (restoreEdgeFocus && edgeSlot.closest("details").open) focused.focus({ preventScroll: true });
+  }
+  cardsList.scrollTop = scrollTop;
+  if (revealSelection) {
+    const body = document.getElementById("areaBody");
+    if (body.hidden) document.getElementById("areaCollapse").click();
+    cardsList.querySelector(`.ibm-zone-card[data-zone-id="${CSS.escape(revealId || "")}"]`)?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }
 
   cardsList.querySelectorAll(".ibm-zone-card").forEach(c => {
+    const row = zones.find(z => z.id === c.dataset.zoneId);
+    const name = c.querySelector(".ibm-area-name");
+    if (primary && !edgePreview) {
+      /**
+       * Replace a Primary zone title span with an inline rename input field.
+       */
+      const editName = () => {
+        if (name.querySelector("input")) return;
+        const input = document.createElement("input");
+        input.className = "ibm-area-name-input";
+        input.setAttribute("aria-label", "Area name");
+        input.value = row.title;
+        /**
+         * Commit or cancel the inline rename if the input is still mounted.
+         * @param {boolean} commit - True to save the entered title, false to revert.
+         */
+        const finish = commit => {
+          if (!input.isConnected) return;
+          const title = input.value.trim();
+          name.textContent = commit && title ? title : row.title;
+          if (commit && title && title !== row.title) renameIbmZone(row.id, title);
+        };
+        input.addEventListener("blur", () => finish(true));
+        input.addEventListener("keydown", event => {
+          event.stopPropagation();
+          if (event.key === "Enter" || event.key === "Escape") {
+            event.preventDefault();
+            finish(event.key === "Enter");
+          }
+        });
+        name.replaceChildren(input);
+        input.focus();
+        input.select();
+      };
+      name.addEventListener("dblclick", editName);
+      name.addEventListener("keydown", event => {
+        if (event.target === name && (event.key === "F2" || event.key === "Enter")) {
+          event.preventDefault();
+          editName();
+        }
+      });
+    }
     c.addEventListener("click", (e) => {
-      if (e.target.closest(".btn-card-fly-zone") || e.target.closest(".btn-card-kml-zone")) return;
-      const zId = c.getAttribute("data-zone-id");
-      const zone = zones.find(z => z.id === zId);
-      if (zone) {
-        selectIbmZone(zone, true);
-        renderIbmZonesList();
+      if (e.target.matches(".ibm-area-select")) {
+        state.ibmPromotionMessage = "";
+        document.getElementById("areaStatus").textContent = "";
+        row.checked = e.target.checked;
+        c.classList.toggle("is-checked", row.checked);
+        updatePromoteButton(zones);
+        updateIbmZonesSvg();
+        return;
       }
+      if (e.target.closest(".ibm-area-edit summary") || e.composedPath().includes(edgeControls)) return;
+      const action = e.target.closest("button[data-action]")?.dataset.action;
+      if (action === "manual-draw-volume" || action === "manual-upload-volume") {
+        const volumeTab = document.querySelector('.left-icon-btn[data-target="panel-volume"]');
+        if (volumeTab && (!volumeTab.classList.contains("active") ||
+            document.getElementById("flyoutPanel")?.classList.contains("closed"))) {
+          volumeTab.click();
+        }
+        document.getElementById(action === "manual-draw-volume" ? "btnDrawVolume" : "btnUploadVolumeKml")?.click();
+        return;
+      }
+      if (action === "current-volume") {
+        try {
+          const boundary = proposePrimaryVolumeBoundary(row);
+          const result = primaryGroundVolume(boundary);
+          row.currentVolume = { ...boundary, ...result, boundaryMethod: currentBoundaryMethod };
+          state.ibmCurrentVolumeOutlineId = row.id;
+          document.getElementById("areaStatus").textContent = "";
+          savePrimaryAreas();
+          renderIbmZonesList(true, row.id);
+          updateIbmZonesSvg();
+        } catch (error) {
+          document.getElementById("areaStatus").textContent = error.message;
+        }
+        return;
+      }
+      if (action === "remove") {
+        const record = state.ibmPrimaryRecord;
+        record.zones = record.zones.filter(zone => zone.id !== row.id);
+        state.ibmEdgePreview = null;
+        applyIbmZoneFilters();
+        return savePrimaryAreas();
+      }
+      if (e.target.closest(".btn-card-fly-zone") || (primary && name.contains(e.target))) return;
+      handleIbmZoneClick(row, e);
     });
   });
 
@@ -865,17 +1149,12 @@ export function renderIbmZonesList() {
     });
   });
 
-  cardsList.querySelectorAll(".btn-card-kml-zone").forEach(btn => {
-    btn.addEventListener("click", (e) => {
-      e.stopPropagation();
-      const zId = btn.getAttribute("data-zone-id");
-      const zone = zones.find(z => z.id === zId);
-      if (zone) exportZoneToKml(zone);
-    });
-  });
+
 }
 
-/** Initialize IBM Multi-Temporal suite UI listeners */
+/**
+ * Initialize IBM Multi-Temporal suite UI listeners and expose key helpers on `window`.
+ */
 export function initHeatmapUI() {
   const btnIbmStartProfile = document.getElementById("btnIbmStartProfile");
   const btnIbmStartProfileText = document.getElementById("btnIbmStartProfileText");
@@ -891,6 +1170,105 @@ export function initHeatmapUI() {
   const ibmHeatmapOpacitySlider = document.getElementById("ibmHeatmapOpacitySlider");
   const ibmHeatmapOpacityValue = document.getElementById("ibmHeatmapOpacityValue");
 
+  /**
+   * Shorthand DOM lookup by element ID.
+   * @param {string} id - Target element ID.
+   * @returns {HTMLElement|null}
+   */
+  const byId = id => document.getElementById(id);
+  /**
+   * Switch between "primary" and "detected" area tabs and refresh zone filters.
+   * @param {"primary"|"detected"} tab - Target area tab identifier.
+   */
+  function switchAreaTab(tab) {
+    state.ibmAreaTab = tab;
+    state.ibmCurrentVolumeOutlineId = null;
+    state.ibmPromotionMessage = "";
+    state.ibmEdgePreview = null;
+    applyIbmZoneFilters();
+  }
+  byId("areaPrimary").onclick = () => switchAreaTab("primary");
+  byId("areaDetected").onclick = () => switchAreaTab("detected");
+  byId("areaCollapse").onclick = () => {
+    const body = byId("areaBody");
+    body.hidden = !body.hidden;
+    byId("areaCollapse").textContent = body.hidden ? "+" : "−";
+    byId("areaCollapse").setAttribute("aria-expanded", String(!body.hidden));
+  };
+  byId("primarySaveRetry").onclick = () => savePrimaryAreas();
+  byId("areaPromote").onclick = () => {
+    const record = state.ibmPrimaryRecord;
+    if (!record) return;
+    const selected = state.ibmDetectedZones.filter(zone => zone.checked);
+    const alreadyPrimary = selected.filter(zone => zone.primary);
+    const additions = selected.filter(zone => !zone.primary).map(zone => {
+      const { draped3DPoints, draped3DHoles, checked, primaryAreaName, ...source } = zone;
+      const coreMetrics = Object.fromEntries(
+        ["area", "volume", "netVolume", "points", "holes", "maxRelief", "meanRelief", "centroid", "pixelCount"]
+          .map(key => [key, source[key]])
+      );
+      return { ...source, coreHeight: state.ibmZoneThreshold,
+        id: "primary-" + crypto.getRandomValues(new Uint32Array(4)).join("-"), primary: true, coreMetrics,
+        corePoints: source.points, coreHoles: source.holes };
+    });
+    if (!selected.length) return;
+    for (const zone of selected) zone.checked = false;
+    const messages = [];
+    if (additions.length) messages.push("Added " + additions.length + " to Primary.");
+    if (alreadyPrimary.length === 1) messages.push("That area is already in Primary.");
+    if (alreadyPrimary.length > 1) messages.push(alreadyPrimary.length + " areas are already in Primary.");
+    state.ibmPromotionMessage = messages.join(" ");
+    record.zones.push(...additions);
+    applyIbmZoneFilters();
+    if (additions.length) savePrimaryAreas();
+  };
+  /**
+   * Clear any pending Primary edge-refinement preview and re-apply filters.
+   */
+  function discardPreview() {
+    if (!state.ibmEdgePreview) return;
+    state.ibmEdgePreview = null;
+    applyIbmZoneFilters();
+  }
+  /**
+   * Validate edge height (0.1–15 m) and preview or apply Primary boundary refinements.
+   * @param {boolean} apply - Whether to commit changes when no manual patch review is required.
+   * @returns {boolean} True if preview/apply succeeded without validation or runtime errors.
+   */
+  function refinePrimary(apply) {
+    const edge = byId("edgeHeight").valueAsNumber;
+    if (!Number.isFinite(edge) || edge < 0.1 || edge > 15) {
+      byId("primaryEdgeStatus").textContent = "Enter an edge height between 0.1 m and 15 m.";
+      return false;
+    }
+    try {
+      const hadPreview = state.ibmEdgePreview?.edge === edge;
+      if (!hadPreview) previewPrimaryEdges(edge);
+      const preview = state.ibmEdgePreview;
+      const needsReview = preview.merges.length || [...preview.reviews.values()].some(review => review.patches.length);
+      if (apply && (hadPreview || !needsReview)) applyPrimaryEdges();
+      else applyIbmZoneFilters();
+      return true;
+    } catch (error) {
+      byId("primaryEdgeStatus").textContent = error.message;
+      return false;
+    }
+  }
+  byId("edgeHeight").oninput = discardPreview;
+  byId("edgeCancel").onclick = discardPreview;
+  byId("edgeApply").onclick = () => {
+    state.ibmPrimaryFilters = {
+      minArea: Math.max(0, byId("primaryMinArea").valueAsNumber || 0),
+      minVolume: Math.max(0, byId("primaryMinVolume").valueAsNumber || 0)
+    };
+    refinePrimary(true);
+  };
+  byId("edgePreview").onclick = () => refinePrimary(false);
+  byId("primaryResetFilters").onclick = () => {
+    state.ibmPrimaryFilters = null;
+    byId("primaryMinArea").value = byId("primaryMinVolume").value = 0;
+    applyIbmZoneFilters();
+  };
   populateIbmSurveys();
 
   btnIbmStartProfile?.addEventListener("click", async () => {
@@ -1053,8 +1431,17 @@ export function initHeatmapUI() {
   });
 
   btnIbmClearZones?.addEventListener("click", () => {
+    state.ibmAllDetectedZones = null;
+    state.ibmPrimaryRecord = null;
+    state.ibmPrimaryPair = null;
+    state.ibmPrimaryFilters = null;
+    byId("primaryMinArea").value = byId("primaryMinVolume").value = 0;
+    state.ibmGrowthContext = null;
+    state.ibmEdgePreview = null;
+    byId("ibmAreaPanel").hidden = true;
     state.ibmDetectedZones = [];
     state.selectedIbmZone = null;
+    state.ibmCurrentVolumeOutlineId = null;
     state.isIbmZonesVisible = false;
     updateIbmZonesSvg();
     const zonesContainer = document.getElementById("ibmZonesContainer");
@@ -1090,106 +1477,45 @@ export function initHeatmapUI() {
     });
   });
 
-  // IBM Zone Display Presets (Top 5, Top 10, >=1000m², >=2500m², All)
-  document.querySelectorAll(".ibm-zone-preset-pill").forEach(pill => {
-    pill.addEventListener("click", () => {
-      document.querySelectorAll(".ibm-zone-preset-pill").forEach(p => {
-        p.classList.remove("active");
-        p.style.background = "white";
-        p.style.color = "#475569";
-        p.style.borderColor = "#cbd5e1";
-      });
-      pill.classList.add("active");
-      pill.style.background = "#7c3aed";
-      pill.style.color = "white";
-      pill.style.borderColor = "#7c3aed";
-
-      const preset = pill.getAttribute("data-preset") || "top10";
-      state.ibmZonePreset = preset;
-      applyIbmZoneFilters();
-    });
-  });
-
-  // IBM Zone Height / Relief Presets (>=1.0m, >=1.5m, >=2.0m, custom)
-  const zoneHeightPills = document.querySelectorAll(".ibm-zone-height-pill");
-  const zoneMinHeightInput = document.getElementById("ibmZoneMinHeightInput");
-  const btnApplyZoneHeight = document.getElementById("btnIbmApplyZoneHeightFilter");
-  const ibmActiveHeightLabel = document.getElementById("ibmActiveHeightLabel");
-
-  const applyZoneThreshold = (heightVal) => {
-    const val = Math.max(0.2, parseFloat(heightVal) || 1.5);
-    state.ibmZoneThreshold = val;
-
-    if (zoneMinHeightInput) zoneMinHeightInput.value = val;
-
-    if (ibmActiveHeightLabel) {
-      if (val === 1.0) ibmActiveHeightLabel.textContent = "≥ 1.0m (Standard)";
-      else if (val === 1.5) ibmActiveHeightLabel.textContent = "≥ 1.5m (Stockpiles)";
-      else if (val === 2.5) ibmActiveHeightLabel.textContent = "≥ 2.5m (Benches & Dumps)";
-      else if (val === 5.0) ibmActiveHeightLabel.textContent = "≥ 5.0m (Major Peaks)";
-      else ibmActiveHeightLabel.textContent = `≥ ${val.toFixed(1)}m`;
-    }
-
-    zoneHeightPills.forEach(p => {
-      const h = parseFloat(p.getAttribute("data-height"));
-      if (Math.abs(h - val) < 0.05) {
-        p.classList.add("active");
-        p.style.background = "#7c3aed";
-        p.style.color = "white";
-        p.style.borderColor = "#7c3aed";
-      } else {
-        p.classList.remove("active");
-        p.style.background = "white";
-        p.style.color = h >= 5.0 ? "#7c3aed" : "#475569";
-        p.style.borderColor = "#cbd5e1";
-      }
-    });
-
-    if (state.cachedDiffHeatmapData) {
-      detectCutFillZones(state.cachedDiffHeatmapData, { threshold: val });
-      renderIbmZonesList();
-    }
+  const heightSlider = byId("ibmZoneMinHeightInput");
+  const areaSlider = byId("ibmZoneMinAreaInput");
+  const displayPreset = byId("zoneDisplayPreset");
+  heightSlider.oninput = () => {
+    byId("zoneHeightValue").textContent = heightSlider.value + " m";
   };
-
-  zoneHeightPills.forEach(pill => {
-    pill.addEventListener("click", () => {
-      const h = parseFloat(pill.getAttribute("data-height")) || 1.5;
-      applyZoneThreshold(h);
-    });
-  });
-
-  btnApplyZoneHeight?.addEventListener("click", () => {
-    const h = parseFloat(zoneMinHeightInput?.value) || 1.5;
-    applyZoneThreshold(h);
-  });
-
-  zoneMinHeightInput?.addEventListener("keydown", (e) => {
-    if (e.key === "Enter") {
-      const h = parseFloat(zoneMinHeightInput?.value) || 1.5;
-      applyZoneThreshold(h);
-    }
-  });
-
-  // IBM Zone Custom Min-Area Filter
-  const btnApplyZoneArea = document.getElementById("btnIbmApplyZoneAreaFilter");
-  const zoneMinAreaInput = document.getElementById("ibmZoneMinAreaInput");
-  const handleApplyZoneArea = () => {
-    const areaVal = Math.max(50, parseFloat(zoneMinAreaInput?.value) || 1000);
-    state.ibmMinAreaFilter = areaVal;
-    state.ibmZonePreset = "custom";
-    document.querySelectorAll(".ibm-zone-preset-pill").forEach(p => {
-      p.classList.remove("active");
-      p.style.background = "white";
-      p.style.color = "#475569";
-      p.style.borderColor = "#cbd5e1";
-    });
+  areaSlider.oninput = () => {
+    byId("zoneAreaValue").textContent = areaSlider.valueAsNumber.toLocaleString() + " m²";
+  };
+  byId("applyZoneRanges").onclick = () => {
+    const height = heightSlider.valueAsNumber;
+    const heightChanged = height !== state.ibmZoneThreshold;
+    state.ibmMinAreaFilter = areaSlider.valueAsNumber;
+    state.ibmZonePreset = displayPreset.value = "custom";
+    state.ibmZoneThreshold = height;
+    const data = state.ibmGrowthContext?.data;
+    if (heightChanged && data) detectCutFillZones(data, { threshold: height });
+    else applyIbmZoneFilters();
+  };
+  displayPreset.onchange = () => {
+    state.ibmZonePreset = displayPreset.value;
     applyIbmZoneFilters();
   };
 
-  btnApplyZoneArea?.addEventListener("click", handleApplyZoneArea);
-  zoneMinAreaInput?.addEventListener("keydown", (e) => {
-    if (e.key === "Enter") handleApplyZoneArea();
-  });
+  /**
+   * Resolve the subset of zones to include in KML/PDF batch exports.
+   * Falls back to all visible zones (or unpreviewed Primary zones) when none are checked.
+   * @returns {Array<Object>}
+   */
+  function exportAreas() {
+    let visible = state.ibmDetectedZones;
+    if (state.ibmAreaTab === "primary" && state.ibmEdgePreview) {
+      const { minArea = 0, minVolume = 0 } = state.ibmPrimaryFilters || {};
+      visible = state.ibmPrimaryRecord.zones.filter(zone => zone.area >= minArea && zone.volume >= minVolume)
+        .sort((a, b) => b.volume - a.volume);
+    }
+    const checked = visible.filter(zone => zone.checked);
+    return state.ibmAreaTab !== "primary" && checked.length ? checked : visible;
+  }
 
   const toggleShowZones = document.getElementById("ibmToggleShowZones");
   toggleShowZones?.addEventListener("change", (e) => {
@@ -1226,11 +1552,11 @@ export function initHeatmapUI() {
   });
 
   document.getElementById("btnExportAllZonesKml")?.addEventListener("click", () => {
-    exportAllZonesToKml();
+    exportAllZonesToKml(exportAreas());
   });
 
   document.getElementById("btnExportAllZonesPdf")?.addEventListener("click", () => {
-    exportAllZonesToPdf();
+    exportAllZonesToPdf(exportAreas());
   });
 
   // Attach to window

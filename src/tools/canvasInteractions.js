@@ -33,7 +33,10 @@ let camVelocityX = 0;
 let camVelocityY = 0;
 let animFrameId = null;
 
-/** Redraw point marker SVG on screen */
+/**
+ * Re-projects and updates the single-point marker SVG overlay on screen.
+ * Hides the marker when inactive or clipped behind the camera near/far plane (`z > 1`).
+ */
 export function updatePointSvg() {
   const pointSvg = document.getElementById("pointSvg");
   const pointSvgMarker = document.getElementById("pointSvgMarker");
@@ -56,9 +59,17 @@ export function updatePointSvg() {
   }
 }
 
+/**
+ * Starts the requestAnimationFrame loop for smooth arrow-key camera panning.
+ * No-ops if an animation frame loop is already active.
+ */
 function startSmoothCamLoop() {
   if (animFrameId) return;
 
+  /**
+   * Advances camera and target velocity each frame along the camera's azimuth plane.
+   * Scales pan speed with target distance and stops once velocity decays below threshold.
+   */
   function updateCamVelocity() {
     const controls = state.controls;
     const map = state.map;
@@ -131,7 +142,11 @@ function startSmoothCamLoop() {
   animFrameId = requestAnimationFrame(updateCamVelocity);
 }
 
-/** Initialize Canvas mouse, touch, wheel and global keyboard shortcuts */
+/**
+ * Registers canvas mouse/wheel handlers, global keyboard shortcuts, and toolbar syncs.
+ * Divides picked point Z by `terrainExaggeration` for true elevation, filters `e.detail > 1`
+ * clicks during workspace drawing, and intercepts wheel zoom while orbit controls are locked.
+ */
 export function initCanvasInteractions() {
   const canvas = state.instance?.domElement;
   if (!canvas) return;
@@ -146,9 +161,9 @@ export function initCanvasInteractions() {
   const btnProfile = document.getElementById("btnProfile");
   const btnClearProfile = document.getElementById("btnClearProfile");
   const profileHint = document.getElementById("profileHint");
-  const profileHoriz = document.getElementById("profileHoriz");
-  const profileVert = document.getElementById("profileVert");
-  const profile3D = document.getElementById("profile3D");
+  const profileHoriz = document.getElementById("panelProfileHoriz");
+  const profileVert = document.getElementById("panelProfileVert");
+  const profile3D = document.getElementById("panelProfile3D");
 
   const btnDrawVolume = document.getElementById("btnDrawVolume");
   const btnDrawVolumeText = document.getElementById("btnDrawVolumeText");
@@ -175,7 +190,13 @@ export function initCanvasInteractions() {
   }
 
   // Double click handler
-  canvas.addEventListener("dblclick", () => {
+  canvas.addEventListener("dblclick", e => {
+    if (state.workspaceDrawingKind) {
+      if (state.workspaceDrawingKind !== "Line" && e.button === 0 && !e.ctrlKey && !isCtrlPanActive) {
+        document.getElementById("wsFinish").click();
+      }
+      return;
+    }
     if (state.measureState === "SELECTING" && state.measureMode === "VOLUME") {
       if (btnFinishVolume) btnFinishVolume.click();
     }
@@ -200,6 +221,8 @@ export function initCanvasInteractions() {
 
   // Mousedown handler
   canvas.addEventListener("mousedown", (e) => {
+    const workspaceProfile = state.workspaceDrawingKind === "Line";
+    if (state.workspaceDrawingKind && (e.button !== 0 || (e.detail > 1 && !workspaceProfile))) return;
     if (e.ctrlKey || isCtrlPanActive) return;
 
     if (state.measureMode === "POINT" && state.measureState === "SELECTING_POINT") {
@@ -213,10 +236,12 @@ export function initCanvasInteractions() {
         if (state.controls) state.controls.enabled = true;
         document.body.classList.remove("roi-selecting");
 
-        const pCoord = state.pointDrawCoord.as(proj4("EPSG:4326"));
+        const [longitude, latitude] = proj4("EPSG:3395", "EPSG:4326", [state.pointDrawCoord.x, state.pointDrawCoord.y]);
+        const pCoord = { x: longitude, y: latitude };
         const lon = pCoord.x.toFixed(6) + "°";
         const lat = pCoord.y.toFixed(6) + "°";
-        const elev = state.pointDrawPoint.z.toFixed(2) + " m";
+        const elevation = state.pointDrawCoord.z / (state.terrainExaggeration || 1);
+        const elev = elevation.toFixed(2) + " m";
 
         const ptLonEl = document.getElementById("pointMiniLon");
         const ptLatEl = document.getElementById("pointMiniLat");
@@ -225,8 +250,11 @@ export function initCanvasInteractions() {
         if (ptLatEl) ptLatEl.textContent = lat;
         if (ptElevEl) ptElevEl.textContent = elev;
 
-        showUnifiedInfoPanel("POINT", "SAVE POINT", { lon: pCoord.x, lat: pCoord.y, z: state.pointDrawPoint.z, point: state.pointDrawPoint });
+        const data = { lon: pCoord.x, lat: pCoord.y, z: elevation, point: state.pointDrawPoint };
+        if (state.workspaceDrawingKind === "Point") state.activeToolSaveData = data;
+        else showUnifiedInfoPanel("POINT", "SAVE POINT", data);
         updatePointSvg();
+        document.dispatchEvent(new CustomEvent("workspace-finished", { detail: "Point" }));
       }
       return;
     }
@@ -249,7 +277,8 @@ export function initCanvasInteractions() {
             coord: picked[0].coord.clone()
           });
           measureDragScreenStart = null;
-          setLiveGuidance("📦", `Volume Drawing: ${state.volumePoints.length} Points Placed — Click map for next point, or Finish`);
+          const next = state.workspaceDrawingKind ? "Double-click the last corner to finish." : "Click map for next point, or Finish";
+          setLiveGuidance("📦", `${state.volumePoints.length} corners placed · ${next}`);
           updateVolumeSvg();
           return;
         }
@@ -261,7 +290,9 @@ export function initCanvasInteractions() {
           state.measureEndCoord = state.measureStartCoord.clone();
           updateMeasureSvg();
 
-          if (state.measureMode === "SIMPLE" && measureSimpleHint) {
+          if (workspaceProfile) {
+            setLiveGuidance("📏", "Click the end point.");
+          } else if (state.measureMode === "SIMPLE" && measureSimpleHint) {
             measureSimpleHint.textContent = "Drag to measure, or tap again to set the end point.";
           } else if (state.measureMode === "PROFILE" && profileHint) {
             profileHint.textContent = "Drag to measure, or tap again to set the end point.";
@@ -270,6 +301,11 @@ export function initCanvasInteractions() {
           state.measureEndPoint = picked[0].point.clone();
           state.measureEndCoord = picked[0].coord.clone();
           updateMeasureSvg();
+          if (workspaceProfile) {
+            const { measureStartCoord: start, measureEndCoord: end } = state;
+            if (Math.hypot(end.x - start.x, end.y - start.y) >= 1) updateElevationProfile();
+            else setLiveGuidance("📏", "Choose an end point at least 1 m from the start.");
+          }
         }
       }
     }
@@ -314,7 +350,7 @@ export function initCanvasInteractions() {
             if (profileHoriz) profileHoriz.textContent = horizontal.toFixed(2);
             if (profileVert) profileVert.textContent = vertical.toFixed(2);
             if (profile3D) profile3D.textContent = distance3D.toFixed(2);
-            updateElevationProfile(true);
+            if (state.workspaceDrawingKind !== "Line") updateElevationProfile(true);
           }
         }
       }
@@ -323,6 +359,7 @@ export function initCanvasInteractions() {
 
   // Mouseup handler
   canvas.addEventListener("mouseup", (e) => {
+    if (state.workspaceDrawingKind === "Line") return;
     if (state.measureState === "SELECTING" && state.measureStartPoint && measureDragScreenStart) {
       const dx = e.clientX - measureDragScreenStart.x;
       const dy = e.clientY - measureDragScreenStart.y;
@@ -447,6 +484,8 @@ export function initCanvasInteractions() {
 
     // ESC Key Reset Handler
     if (e.key === "Escape") {
+      if (document.querySelector("dialog[open]")) return;
+      document.dispatchEvent(new Event("workspace-cancel"));
       e.preventDefault();
 
       state.measureState = "IDLE";
@@ -490,6 +529,11 @@ export function initCanvasInteractions() {
 
       const unifiedInfoPanel = document.getElementById("unifiedInfoPanel");
       if (unifiedInfoPanel) unifiedInfoPanel.classList.add("hidden");
+      state.activeInfoTool = null;
+      state.activeToolSaveData = null;
+      state.currentViewingFeature = null;
+      window.currentViewingFeature = null;
+      document.dispatchEvent(new Event("workspace-deselect"));
       const universalSaveModal = document.getElementById("universalSaveModal");
       if (universalSaveModal) universalSaveModal.classList.add("hidden");
       const elevationModal = document.getElementById("elevationModal");
@@ -541,10 +585,12 @@ export function initCanvasInteractions() {
         btnToggleOrtho.classList.remove("active");
         state.orthoLayer.opacity = 0;
         state.orthoLayer.visible = false;
+        if (state.map && state.activeProject?.fillElevationHoles) state.map.backgroundOpacity = 1;
       } else {
         btnToggleOrtho.classList.add("active");
         state.orthoLayer.opacity = 1;
         state.orthoLayer.visible = true;
+        if (state.map && state.activeProject?.fillElevationHoles) state.map.backgroundOpacity = 0;
       }
       state.instance.notifyChange();
     }
@@ -631,6 +677,11 @@ export function initCanvasInteractions() {
     } else {
       showUnifiedInfoPanel("CONTOUR", "TOPOGRAPHIC CONTOURS", null, false);
       document.getElementById("infoContourExportCard")?.classList.toggle("hidden", !state.isContourOverlayActive);
+      /**
+       * Copies a contour input's current value from the sidebar control to the info panel.
+       * @param {string} origId - Source control element ID.
+       * @param {string} infoId - Target info-panel control element ID.
+       */
       const syncContourField = (origId, infoId) => {
         const orig = document.getElementById(origId);
         const info = document.getElementById(infoId);
@@ -652,6 +703,11 @@ export function initCanvasInteractions() {
   });
 
   // Sync info panel contour controls -> original controls
+  /**
+   * Forwards `input` and `change` events from an info-panel contour control to its sidebar counterpart.
+   * @param {string} infoId - Info-panel control element ID.
+   * @param {string} origId - Original sidebar control element ID.
+   */
   const syncInfoToOrigContour = (infoId, origId) => {
     document.getElementById(infoId)?.addEventListener("input", (e) => {
       const orig = document.getElementById(origId);

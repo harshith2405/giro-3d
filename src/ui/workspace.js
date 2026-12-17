@@ -19,13 +19,14 @@ import { initTopography } from "./workspaceTopography.js";
 const el = id => document.getElementById(id);
 
 const nativeTool = { Line: "btnProfile", Volume: "btnDrawVolume" };
-let book, activeDraw, selected, loadVersion = 0, dialogAction;
+let book, activeDraw, selected, loadVersion = 0, dialogAction, dialogCreateFolder;
 const books = new Map();
 const visible = new Set();
 const paths = new WeakMap();
 const preferredDestinations = new WeakMap();
 const fileTypes = { Point: "Point", Line: "Path profile", Volume: "Volume", Roi: "ROI" };
 const layersFolder = { id: "layers", name: "Layers" };
+const pointsFolder = { id: "00000000-0000-8000-8000-000000000001", name: "Points", kind: "Folder", timestamp: "" };
 
 function readRecent(key) {
   try {
@@ -136,14 +137,17 @@ function item(r, inFeatureFolder = false, showToggle = true) {
   const kind = r.featureKind || r.kind;
   const icon = document.querySelector('[data-draw-kind="' + (kind === "Roi" ? "Volume" : kind) + '"] svg').cloneNode(true);
   const label = document.createElement("span");
-  label.textContent = r.name;
+  const name = document.createElement("span");
+  name.className = "ws-file-name";
+  name.textContent = r.name;
+  name.title = r.name;
   const detail = document.createElement("small");
   const job = book.jobs.get(r.id);
   const type = fileTypes[r.featureKind || r.kind];
   const featureFolder = book.rows.get(r.featureFolderId);
   const location = featureFolder?.name || (r.folder && (r.kind === "Point" ? "Points" : r.folder));
   detail.textContent = job ? (job.failed ? "Save failed" : "Saving…") : type + (!inFeatureFolder && location ? " · " + location : "");
-  label.append(detail);
+  label.append(name, detail);
   pick.append(icon, label);
   pick.disabled = Boolean(r.missing);
   row.append(pick);
@@ -216,7 +220,7 @@ function linkedFiles(folderId, drawings) {
 }
 
 function featureFolders(source) {
-  return [...source.rows.values()].filter(r => r.kind === "Folder").sort((a, b) => a.name.localeCompare(b.name));
+  return [...source.rows.values()].filter(r => r.kind === "Folder" && r.id !== pointsFolder.id).sort((a, b) => a.name.localeCompare(b.name));
 }
 
 /**
@@ -224,27 +228,37 @@ function featureFolders(source) {
  * Rejects reserved/duplicate names case-insensitively and aborts if the active survey changes mid-prompt or save.
  * @param {object} [folder]
  */
+function featureFolderError(source, name, currentId) {
+  if (name.length > 80) return "Use a folder name of 80 characters or fewer.";
+  const points = source.rows.get(pointsFolder.id) || pointsFolder;
+  const folders = [layersFolder, ...featureFolders(source)];
+  if (!points.hidden) folders.push(points);
+  if (folders.some(r => r.id !== currentId && r.name.toLowerCase() === name.toLowerCase())) return "A folder already uses that name.";
+  return "";
+}
+
+async function saveNewFeatureFolder(source, name) {
+  const folder = { id: crypto.randomUUID(), kind: "Folder", timestamp: new Date().toISOString(), name };
+  if (await persist(source, folder)) return folder.id;
+  source.jobs.delete(folder.id);
+  return null;
+}
+
 async function renameFeatureFolder(folder) {
   const source = book;
   if (!source || (folder && source.jobs.get(folder.id)?.failed === false)) return;
   const name = await showCustomPrompt("Choose a name for this folder.", folder?.name || "", folder ? "Rename folder" : "New feature folder");
   if (!name || source !== book || name === folder?.name) return;
   const status = el("wsFolderStatus");
-  const used = ["Layers", "Points", ...featureFolders(source).filter(r => r.id !== folder?.id).map(r => r.name)];
-  if (name.length > 80 || used.some(value => value.toLowerCase() === name.toLowerCase())) {
-    status.textContent = name.length > 80 ? "Use a folder name of 80 characters or fewer." : "A folder already uses that name.";
+  const error = featureFolderError(source, name, folder?.id);
+  if (error) {
+    status.textContent = error;
     return;
   }
 
-  const updated = { ...(folder || { id: crypto.randomUUID(), kind: "Folder", timestamp: new Date().toISOString() }), name };
-  if (!folder) source.openFolders.add(updated.id);
   status.textContent = "Saving folder…";
-  const saved = await persist(source, updated);
+  const saved = folder ? await persist(source, { ...folder, name }) : Boolean(await saveNewFeatureFolder(source, name));
   if (source !== book) return;
-  if (!saved && !folder) {
-    source.jobs.delete(updated.id);
-    source.openFolders.delete(updated.id);
-  }
   status.textContent = saved ? "" : "Couldn’t save the folder. Try again.";
   if (saved && el("wsFeaturesBody").hidden) el("wsFeaturesDisclosure").click();
 }
@@ -299,13 +313,16 @@ async function removeWorkbenchEntry(folder) {
  */
 function featureRow(file, folderId, editing) {
   const row = item(file, true);
-  if (!editing) return row;
+  row.classList.add("ws-file-layer");
+  if (!editing || folderId === layersFolder.id) return row;
   const link = [...book.rows.values()].find(r => r.kind === "Link" && r.sourceId === file.id && r.featureFolderId === folderId);
-  const remove = button(file.kind === "Layer" ? "Delete" : "Remove", async () => {
+  const remove = button("", async () => {
     if (link || file.kind === "Layer") await removeWorkbenchEntry({ ...(link || file), name: file.name });
     else await persist(book, { ...originalDrawing(file), featureFolderId: "" }, { metadataOnly: Boolean(file.folder) });
-  }, "ws-link ws-delete");
-  remove.setAttribute("aria-label", "Remove " + file.name + " from Workbench");
+  }, "ws-icon-action ws-delete");
+  remove.append(el("wsCustomFolder").content.querySelector(".ws-delete svg").cloneNode(true));
+  remove.title = "Remove " + file.name + " from Workbench";
+  remove.setAttribute("aria-label", remove.title);
   remove.disabled = book.jobs.get(link?.id || file.id)?.failed === false;
   row.append(remove);
   return row;
@@ -474,7 +491,7 @@ function originalDrawing(record) {
 function chooseFeatureFolder(record) {
   const source = book;
   const select = el("wsFolder");
-  select.replaceChildren(...[layersFolder, ...featureFolders(source)].map(folder => new Option(folder.name, folder.id)));
+  select.replaceChildren(...[layersFolder, ...featureFolders(source)].map(folder => new Option(folder.name, folder.id)), new Option("＋ New folder", ""));
   const preferredId = record.featureFolderId || preferredDestinations.get(record)?.featureFolderId;
   if (preferredId === layersFolder.id || source.rows.get(preferredId)?.kind === "Folder") select.value = preferredId;
   const filed = Boolean(record.folder || record.legacy);
@@ -484,7 +501,7 @@ function chooseFeatureFolder(record) {
     const original = filed ? record : originalDrawing({ ...record, name });
     if (filed) await linkDrawing(source, original, featureFolderId);
     else await persist(source, original, { afterSave: () => linkDrawing(source, original, featureFolderId) });
-  });
+  }, { validate: name => featureFolderError(source, name), save: name => saveNewFeatureFolder(source, name) });
   el("wsName").readOnly = filed;
 }
 
@@ -507,6 +524,10 @@ function render() {
   const named = [...layers, ...linkedFiles(layersFolder.id, drawings)];
   el("wsNamedLayers").replaceChildren(...named.map(file => featureRow(file, layersFolder.id, book.editFeatures)));
   reflectLayers?.();
+  const pointFolder = book.rows.get(pointsFolder.id) || pointsFolder;
+  el("wsPointsFolder").hidden = Boolean(pointFolder.hidden);
+  el("wsPointsFolderName").textContent = pointFolder.name;
+  el("wsPointsEditActions").hidden = !book.editFeatures;
   const allPoints = el("wsPointsAll");
   const shown = points.filter(r => visible.has(r.id)).length;
   allPoints.disabled = points.length === 0;
@@ -700,6 +721,41 @@ function layerActions(layer) {
   }, "ws-primary"));
 }
 
+function renderVolumeFootprint(record) {
+  const figure = el("wsVolumeFootprint");
+  figure.hidden = true;
+  if (record.kind !== "Volume" || !Array.isArray(record.points)) return;
+
+  const points = record.points.map(point => point?.coord || point)
+    .filter(point => Number.isFinite(point?.x) && Number.isFinite(point?.y));
+  if (points.length < 3) return;
+
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  for (const point of points) {
+    minX = Math.min(minX, point.x);
+    maxX = Math.max(maxX, point.x);
+    minY = Math.min(minY, point.y);
+    maxY = Math.max(maxY, point.y);
+  }
+
+  const { width, height } = figure.querySelector("svg").viewBox.baseVal;
+  const padding = 12;
+  const spanX = maxX - minX;
+  const spanY = maxY - minY;
+  if (!spanX || !spanY) return;
+
+  const scale = Math.min((width - 2 * padding) / spanX, (height - 2 * padding) / spanY);
+  const left = (width - spanX * scale) / 2;
+  const top = (height - spanY * scale) / 2;
+  const vertices = points.map(({ x, y }) => {
+    const previewX = left + (x - minX) * scale;
+    const previewY = top + (maxY - y) * scale;
+    return previewX.toFixed(2) + "," + previewY.toFixed(2);
+  });
+  figure.querySelector("polygon").setAttribute("points", vertices.join(" "));
+  figure.hidden = false;
+}
+
 /**
  * Selects a drawing or layer, displays its metrics and chart/info panel, and enables its map overlay.
  * Discards any previously selected unsaved draft unless a save job is in flight.
@@ -718,6 +774,7 @@ function select(record) {
   setVisibility(record, true);
   showUnifiedInfoPanel("WORKSPACE", record.name, null);
   el("wsLayerResult").textContent = "";
+  renderVolumeFootprint(r);
   const group = layer?.featureKind === "Point" ? layer.members : r.members;
   const fields = group
     ? group.map((p, i) => [p.name || "Point " + (i + 1), p.lat.toFixed(6) + "°, " + p.lon.toFixed(6) + "°"])
@@ -795,15 +852,18 @@ function chooseFolder(kind, name, preferredFolder, action) {
  * @param {string} confirmText
  * @param {Function} action
  */
-function openFolderPicker(name, title, confirmText, action) {
+function openFolderPicker(name, title, confirmText, action, createFolder) {
   el("wsNewFolder").value = "";
   el("wsName").value = name;
   el("wsName").readOnly = false;
   el("wsDialogTitle").textContent = title;
   el("wsConfirm").textContent = confirmText;
+  el("wsConfirm").disabled = false;
+  el("wsFileStatus").textContent = "";
   el("wsFileDialog").querySelectorAll("input").forEach(input => input.setCustomValidity(""));
   el("wsFolder").onchange();
   dialogAction = action;
+  dialogCreateFolder = createFolder;
   el("wsFileDialog").showModal();
 }
 
@@ -940,8 +1000,16 @@ export function initWorkspace() {
     book.editFeatures = !book.editFeatures;
     e.currentTarget.setAttribute("aria-pressed", String(book.editFeatures));
     if (el("wsFeaturesBody").hidden) el("wsFeaturesDisclosure").click();
-    if (book.editFeatures && el("wsTopoList").hidden) el("wsTopoDisclosure").click();
     render();
+  };
+  el("wsRenamePoints").onclick = () => renameFeatureFolder(book.rows.get(pointsFolder.id) || pointsFolder);
+  el("wsDeletePoints").onclick = async () => {
+    const source = book;
+    const folder = source.rows.get(pointsFolder.id) || pointsFolder;
+    const confirmed = await showCustomConfirm('Remove "' + folder.name + '" from Workbench? Saved points will be kept.', "Delete folder", true);
+    if (!confirmed || source !== book) return;
+    const saved = await persist(source, { ...folder, hidden: true });
+    if (source === book && !saved) el("wsFolderStatus").textContent = "Couldn’t delete the folder. Try again.";
   };
   el("wsAddPoints").onclick = () => start("Point");
   el("wsPointsAll").onchange = e => {
@@ -999,10 +1067,12 @@ export function initWorkspace() {
     el("wsNewFolderRow").hidden = !creating;
     el("wsNewFolder").required = creating;
   };
-  el("wsFileDialog").querySelector("form").onsubmit = e => {
+  el("wsFileDialog").querySelector("form").onsubmit = async e => {
     if (e.submitter?.value === "cancel") return;
     e.preventDefault();
-    const name = el("wsName").value.trim(), folder = el("wsFolder").value || el("wsNewFolder").value.trim();
+    const action = dialogAction;
+    const name = el("wsName").value.trim();
+    let folder = el("wsFolder").value || el("wsNewFolder").value.trim();
     for (const [value, input] of [[name, el("wsName")], [folder, el("wsFolder").value ? el("wsFolder") : el("wsNewFolder")]]) {
       if (!value || (!input.readOnly && /[<>"/\\]/.test(value))) {
         input.setCustomValidity("Use a name without slashes, angle brackets, or double quotes.");
@@ -1010,8 +1080,27 @@ export function initWorkspace() {
         return;
       }
     }
-    el("wsFileDialog").close();
-    dialogAction(name, folder);
+    const dialog = el("wsFileDialog");
+    if (!el("wsFolder").value && dialogCreateFolder) {
+      const error = dialogCreateFolder.validate(folder);
+      if (error) {
+        el("wsNewFolder").setCustomValidity(error);
+        el("wsNewFolder").reportValidity();
+        return;
+      }
+      const confirm = el("wsConfirm");
+      confirm.disabled = true;
+      el("wsFileStatus").textContent = "Creating folder…";
+      folder = await dialogCreateFolder.save(folder);
+      if (!dialog.open || action !== dialogAction) return;
+      confirm.disabled = false;
+      if (!folder) {
+        el("wsFileStatus").textContent = "Couldn’t create the folder. Try again.";
+        return;
+      }
+    }
+    dialog.close();
+    await action(name, folder);
   };
   el("wsFileDialog").oninput = e => e.target.setCustomValidity?.("");
   el("wsFinish").onclick = () => {

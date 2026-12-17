@@ -245,7 +245,7 @@ export function closeUniversalSaveModal() {
  * @param {object|null} data - Tool payload or metrics object used to populate the viewport.
  * @param {boolean} [isSavedView=false] - True when inspecting a saved item, hiding save action buttons.
  */
-export function showUnifiedInfoPanel(toolType, headerText, data, isSavedView = false) {
+export function showUnifiedInfoPanel(toolType, headerText, data, isSavedView = false, isLivePreview = false) {
   state.activeInfoTool = toolType;
   state.activeToolSaveData = data;
 
@@ -294,7 +294,7 @@ export function showUnifiedInfoPanel(toolType, headerText, data, isSavedView = f
 
   // Toggle visibility of Save buttons inside viewports
   document.querySelectorAll(".info-save-btn").forEach(btn => {
-    btn.style.display = isSavedView ? "none" : "flex";
+    btn.style.display = isSavedView || isLivePreview ? "none" : "flex";
   });
 
   // Display active tool viewport

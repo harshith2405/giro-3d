@@ -20,6 +20,7 @@ import { regenerateContours } from "./contours.js";
 import { loadProject } from "../core/projectLoader.js";
 
 let measureDragScreenStart = null;
+let lastWorkspaceProfilePreview = 0;
 let isCtrlPanActive = false;
 
 // Arrow key velocity state for smooth keyboard camera navigation
@@ -291,7 +292,9 @@ export function initCanvasInteractions() {
           updateMeasureSvg();
 
           if (workspaceProfile) {
-            setLiveGuidance("📏", "Click the end point.");
+            setLiveGuidance("📏", "Move to preview the profile, then click the end point.");
+            lastWorkspaceProfilePreview = performance.now();
+            updateElevationProfile(true);
           } else if (state.measureMode === "SIMPLE" && measureSimpleHint) {
             measureSimpleHint.textContent = "Drag to measure, or tap again to set the end point.";
           } else if (state.measureMode === "PROFILE" && profileHint) {
@@ -350,7 +353,11 @@ export function initCanvasInteractions() {
             if (profileHoriz) profileHoriz.textContent = horizontal.toFixed(2);
             if (profileVert) profileVert.textContent = vertical.toFixed(2);
             if (profile3D) profile3D.textContent = distance3D.toFixed(2);
-            if (state.workspaceDrawingKind !== "Line") updateElevationProfile(true);
+            const now = performance.now();
+            if (state.workspaceDrawingKind !== "Line" || now - lastWorkspaceProfilePreview >= 33) {
+              lastWorkspaceProfilePreview = now;
+              updateElevationProfile(true);
+            }
           }
         }
       }

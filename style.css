@@ -2930,8 +2930,16 @@ body {
   font: 600 14px/1.3 Inter, sans-serif !important;
 }
 #panel-features .ws-card-header button { flex-shrink: 0; }
+#wsRefresh {
+  display: inline-grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+}
+#wsLoadStatus { margin: 0 0 4px; font: 400 13px/1.4 Inter, sans-serif; }
 #panel-features .ws-card-body:not([hidden]) { margin-top: 5px; padding-top: 6px; border-top: 1px solid #eeeaf4; }
-#panel-features .ws-layer {
+#panel-features :is(.ws-layer, .ws-file-layer) {
   display: flex;
   align-items: center;
   min-height: 34px;
@@ -2957,14 +2965,64 @@ body {
 #panel-features .ws-subfolder + .ws-subfolder { border-top: 1px solid var(--panel-border); margin-top: 4px; padding-top: 4px; }
 #panel-features .ws-subfolder h3 { display: flex; align-items: center; gap: 6px; text-transform: none; }
 .ws-glyph { width: 18px; height: 18px; flex: 0 0 18px; color: #6633be; }
-#wsInfoAction { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+#wsInfoAction { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 12px; }
+#wsInfoAction:has(> button:nth-child(3):last-child) {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) minmax(0, 1.12fr);
+  align-items: stretch;
+  gap: 5px;
+}
+#wsInfo #wsInfoAction:has(> button:nth-child(3):last-child) > button {
+  min-height: 32px;
+  padding: 5px;
+  font-size: 11px;
+  line-height: 1.2;
+}
+#wsVolumeFootprint {
+  margin: 0 0 12px;
+  padding: 8px 10px;
+  border: 1px solid #e6ddf5;
+  border-radius: 8px;
+  background: #faf8fd;
+}
+#wsVolumeFootprint figcaption { margin-bottom: 3px; color: #625b72; font-size: 11px; font-weight: 600; }
+#wsVolumeFootprint svg { display: block; width: 100%; height: 112px; }
+#wsVolumeFootprint polygon { fill: #e6d7fc; stroke: #6633be; stroke-width: 1.8; stroke-linejoin: round; }
 #wsCustomFolders .ws-subfolder { border-top: 1px solid var(--panel-border); margin-top: 4px; padding-top: 4px; }
 #wsCustomFolders h3 > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ws-folder-edit-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 4px 0; }
 #wsFolderStatus { color: #625b72; font-size: 12px; }
-.ws-folder-edit-actions .ws-delete { color: #ad283f; }
-#wsFolderStatus:empty { display: none; }
+.ws-icon-action {
+  display: inline-grid;
+  place-items: center;
+  flex: 0 0 26px;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid #dfd9ea;
+  border-radius: 6px;
+  background: white;
+  color: #59329d;
+  cursor: pointer;
+}
+.ws-icon-action:hover { background: #f4effb; }
+.ws-icon-action.ws-delete { color: #ad283f; }
+.ws-icon-action.ws-delete:hover { background: #fff0f3; }
+.ws-icon-action:focus-visible { outline: 2px solid #6331bf; outline-offset: 2px; }
+.ws-icon-action:disabled { opacity: .5; cursor: default; }
+#wsFolderStatus:empty, #wsFileStatus:empty { display: none; }
+#wsFileStatus { color: #625b72; font-size: 12px; }
 .ws-custom-folder-files { max-height: min(34vh, 310px); overflow-y: auto; }
+#panel-features .ws-file-layer { gap: 6px; }
+#panel-features .ws-file-layer .ws-pick { padding: 0; gap: 7px; }
+#panel-features .ws-file-layer .ws-pick > span {
+  display: flex;
+  align-items: baseline;
+  min-width: 0;
+  gap: 6px;
+}
+#panel-features .ws-file-layer .ws-file-name { overflow: hidden; text-overflow: ellipsis; }
+#panel-features .ws-file-layer .ws-pick small { flex-shrink: 0; font-size: 11px; }
 .ws-file-type { color: #625b72; font-size: 11px; white-space: nowrap; }
 #wsFolderDrawChoices { display: grid; gap: 6px; }
 #wsFolderDrawChoices button { display: flex; align-items: center; gap: 8px; padding: 8px; text-align: left; }

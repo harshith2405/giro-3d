@@ -349,12 +349,11 @@ export function updateElevationProfile(isPreview = false) {
   const dx = state.measureEndCoord.x - state.measureStartCoord.x;
   const dy = state.measureEndCoord.y - state.measureStartCoord.y;
   const totalDist = Math.sqrt(dx * dx + dy * dy);
-  if (totalDist < 1) {
-    return;
-  }
+  const liveWorkbench = isPreview && state.workspaceDrawingKind === "Line";
+  if (totalDist < 1 && !liveWorkbench) return;
 
-  // Ultra High-Density sampling: sample every 0.8 meters (min 60, max 400 points)
-  const numSamples = Math.max(60, Math.min(400, Math.floor(totalDist / 0.8)));
+  // Use one sample until the user moves away from the start point.
+  const numSamples = totalDist < 1 ? 0 : Math.max(60, Math.min(liveWorkbench ? 160 : 400, Math.floor(totalDist / 0.8)));
 
   const distances = [];
   const elevations = [];
@@ -383,7 +382,7 @@ export function updateElevationProfile(isPreview = false) {
   };
 
   for (let i = 0; i <= numSamples; i++) {
-    const t = i / numSamples;
+    const t = numSamples ? i / numSamples : 0;
     const x = state.measureStartCoord.x + t * dx;
     const y = state.measureStartCoord.y + t * dy;
     const fallbackZ = startZ + t * (endZ - startZ);
@@ -439,14 +438,13 @@ export function updateElevationProfile(isPreview = false) {
   if (panelProfVert) panelProfVert.textContent = elevChange.toFixed(2);
   if (panelProf3D) panelProf3D.textContent = surfDist.toFixed(2);
 
-  showUnifiedInfoPanel("PROFILE", "ELEVATION PATH PROFILE", {
-    totalDist,
-    elevChange,
-    surfDist,
-    distances,
-    elevations,
-    currentProfileData: state.currentProfileData
-  });
+  const profile = { totalDist, elevChange, surfDist, distances, elevations, currentProfileData: state.currentProfileData };
+  const livePanelOpen = liveWorkbench && state.activeInfoTool === "PROFILE" &&
+    !document.getElementById("unifiedInfoPanel").classList.contains("hidden");
+  if (livePanelOpen) state.activeToolSaveData = profile;
+  else showUnifiedInfoPanel("PROFILE", liveWorkbench ? "LIVE ELEVATION PROFILE" : "ELEVATION PATH PROFILE", profile, false, liveWorkbench);
+
+  if (liveWorkbench && !state.miniChart) initCharts();
 
   // Quick local profile update
   if (state.miniChart) {

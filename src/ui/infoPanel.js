@@ -1,3 +1,4 @@
+import { fileFocus } from "./fileControls.js";
 // src/ui/infoPanel.js
 // Unified Fixed Info Panel, Standardized Universal Save Modal & Inline Rename Controller
 
@@ -246,6 +247,7 @@ export function closeUniversalSaveModal() {
  * @param {boolean} [isSavedView=false] - True when inspecting a saved item, hiding save action buttons.
  */
 export function showUnifiedInfoPanel(toolType, headerText, data, isSavedView = false, isLivePreview = false) {
+  fileFocus(null);
   state.activeInfoTool = toolType;
   state.activeToolSaveData = data;
 
@@ -283,11 +285,12 @@ export function showUnifiedInfoPanel(toolType, headerText, data, isSavedView = f
   }
 
   document.getElementById("wsInfo")?.classList.toggle("hidden", toolType !== "WORKSPACE");
+  document.getElementById("wsGlobalRoi").classList.toggle("hidden", toolType !== "BOX_ROI" && toolType !== "POLY_ROI");
   const workbenchRoi = document.getElementById("wsFileRoi");
   workbenchRoi?.classList.toggle("hidden", toolType !== "BOX_ROI" && toolType !== "POLY_ROI");
   if (workbenchRoi) {
     workbenchRoi.dataset.saved = String(isSavedView);
-    workbenchRoi.textContent = isSavedView ? "Add ROI to Workbench" : "Save ROI to Workbench";
+    workbenchRoi.textContent = isSavedView ? "Add ROI to Planning" : "Save to Planning";
   }
   // Hide all viewports first
   [infoViewProfile, infoViewVolume, infoViewBoxRoi, infoViewPolyRoi, infoViewPoint, infoViewGrid, infoViewHeatmap, infoViewContour, infoViewIbmZone].forEach(el => el?.classList.add("hidden"));

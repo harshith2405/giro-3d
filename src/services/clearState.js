@@ -1,3 +1,4 @@
+import { syncSavedEyes } from "../ui/fileControls.js";
 // src/services/clearState.js
 // Centralized state reset and full-map restoration utilities
 
@@ -57,7 +58,7 @@ export function restoreFullMapIfClipped() {
  * Clears measurements, volumes, points, overlay selections, and optionally restores unclipped terrain.
  * @param {boolean} [skipRestoreMap=true] - Defaults to `true` so switching tools preserves active ROI clipping unless explicitly cleared.
  */
-export function clearAllLeftPanelState(skipRestoreMap = true) {
+export function clearAllLeftPanelState(skipRestoreMap = true, keepSavedFiles = false) {
   document.dispatchEvent(new Event("workspace-cancel"));
   // 1. Clear Profile/Line & Distance Measurements
   const btnClearProfile = document.getElementById('btnClearProfile');
@@ -99,8 +100,11 @@ export function clearAllLeftPanelState(skipRestoreMap = true) {
   if (pointSvg) pointSvg.style.display = 'none';
 
   // 5. Clear multi-selected overlay maps & SVG groups
-  state.multiSelectedReportsMap.clear();
-  state.multiSelectedVolumesMap.clear();
+  if (!keepSavedFiles) {
+    state.multiSelectedReportsMap.clear();
+    state.multiSelectedVolumesMap.clear();
+    state.activeFocusedFeatureId = null;
+  }
   const multiPolygonsGroup = document.getElementById("multiPolygonsGroup");
   const multiLinesGroup = document.getElementById("multiLinesGroup");
   const multiBadgesGroup = document.getElementById("multiBadgesGroup");
@@ -127,6 +131,8 @@ export function clearAllLeftPanelState(skipRestoreMap = true) {
   document.querySelectorAll(".saved-report-item.active, .saved-item-card.active, .drawn-feature-item.active, .selected-item").forEach(el => {
     el.classList.remove("active", "selected-item");
   });
+
+  syncSavedEyes();
 
   // 9. Restore full unclipped map ONLY if explicitly requested
   if (skipRestoreMap === false) {

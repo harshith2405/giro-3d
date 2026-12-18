@@ -2,7 +2,7 @@ import { state } from "../core/state.js";
 import { deleteFile, isDrawingFile, listSurveyFiles, uploadToStorage } from "./api.js";
 import { generateReportPDF } from "./savedReports.js";
 
-export const destinations = { Point: "Points", Line: "Path Profiles", Volume: "Volumes", Roi: "Saved ROIs" };
+export const destinations = { Line: "Path Profiles", Volume: "Volumes", Roi: "Saved ROIs" };
 const storageTypes = { Point: "points", Line: "reports", Volume: "volumes", Layer: "layers", Folder: "feature-folders", Link: "feature-links", Roi: "rois" };
 /**
  * Extracts plain `{ x, y, z }` coordinates from a 3D vector for JSON serialization.
@@ -71,6 +71,16 @@ export async function writeDrawing(project, record, { metadataOnly = false } = {
   }
   // JSON is the commit point. Retry uses the same keys even if the PDF already uploaded.
   await uploadToStorage(type, stem + ".json", JSON.stringify(record), "application/json", project);
+}
+
+export async function renameLegacyDrawing(project, record, name) {
+  const [original] = await readFiledLayerSources(project, record.kind, new Set([record.id]));
+  if (!original) throw new Error("The saved file could not be found.");
+  const { id, legacy, kind, ...metadata } = original;
+  const type = storageTypes[kind];
+  const fileName = id.slice(type.length + 1);
+  await uploadToStorage(type, fileName, JSON.stringify({ ...metadata, name }), "application/json", project);
+  return { ...original, name };
 }
 
 // Older profile and volume files predate the workspace ID scheme. Read them in their survey context.

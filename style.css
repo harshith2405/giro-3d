@@ -1952,7 +1952,8 @@ body {
   color: #5e19ea;
 }
 
-.cat-action-btn.active {
+.cat-action-btn.active,
+.cat-action-btn[aria-pressed="true"] {
   background: linear-gradient(135deg, #5e19ea, #8b5cf6) !important;
   border-color: #7c3aed !important;
   color: #ffffff !important;
@@ -2154,6 +2155,23 @@ body {
 }
 
 /* ── Quick-Info Row Hover Button (i) ── */
+.file-eye {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  flex: 0 0 24px;
+  height: 26px;
+  cursor: pointer;
+  color: #64748b;
+}
+.file-eye input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.file-eye svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
+.file-eye input:checked + svg .eye-slash { display: none; }
+.file-eye input:checked + svg, .file-eye:hover { color: #5e19ea; }
+.file-eye input:focus-visible + svg { outline: 2px solid #5e19ea; border-radius: 4px; }
+#fileNavigation:not([hidden]) { display: flex; gap: 3px; }
+#fileNavigation button { color: #334155; background: white; font-size: 19px; border: 1px solid #ddd6ee; border-radius: 6px; width: 26px; height: 26px; cursor: pointer; line-height: 1; }
+#fileNavigation button:hover { color: white; background: #5e19ea; }
 .btn-row-info-trigger {
   width: 20px;
   height: 20px;
@@ -2839,21 +2857,18 @@ body {
 .ws-section summary { cursor: pointer; }
 .ws-topo-head { padding: 8px 12px; }
 .ws-topo-head button { flex: 1; padding: 4px 0; justify-content: space-between; }
-.ws-section summary span, .ws-layer small, #wsLoadStatus, #wsPoints, .ws-layer-list { font-size: 12px; color: #625b72; }
+.ws-section summary span, .ws-layer small, #wsLoadStatus, .ws-layer-list { font-size: 12px; color: #625b72; }
 .ws-layer-list { padding: 0 10px 10px; }
 .ws-layer { min-height: 32px; } .ws-layer small { margin-left: auto; }
 .ws-layer i { width: 10px; height: 10px; border-radius: 3px; }
 .ws-layer .ui-toggle { flex-shrink: 0; }
-#wsPointCount { margin-left: 5px; font-variant-numeric: tabular-nums; }
 .ws-topo-head input:focus-visible + span, .ws-layer input:focus-visible + span, .ws-row input:focus-visible + span { outline: 2px solid #6331bf; outline-offset: 2px; }
-#wsRefresh, .ws-folder-draw, .ws-link, .ws-drawing-tools button { border: 1px solid #dfd9ea; background: white; color: #59329d; border-radius: 6px; cursor: pointer; padding: 3px 7px; }
-.ws-folder-draw, #wsRefresh { font-size: 16px; line-height: 19px; }
+.ws-folder-draw, .ws-link, .ws-drawing-tools button { border: 1px solid #dfd9ea; background: white; color: #59329d; border-radius: 6px; cursor: pointer; padding: 3px 7px; }
+.ws-folder-draw { font-size: 16px; line-height: 19px; }
 #wsLoadStatus:empty { display: none; }
-#wsPoints { margin-top: 8px; }
-#wsRecent, #wsPoints { max-height: min(34vh, 310px); overflow-y: auto; }
 .ws-row { display: flex; align-items: center; gap: 7px; border-radius: 7px; padding-right: 5px; }
 .ws-pick { min-width: 0; flex: 1; padding: 8px 3px; font-size: 13px; }
-.ws-pick > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ws-pick > span:last-child { flex: 1; min-width: 0; }
 .ws-pick small { display: block; font-size: 11px; color: #625b72; }
 .ws-row .ui-toggle, .ws-topo-head .ui-toggle { flex-shrink: 0; }
 .ws-drawing-tools { background: #f6f2fc; border-radius: 8px; margin-bottom: 10px; padding: 10px; font-size: 12px; }
@@ -2924,19 +2939,17 @@ body {
 #panel-features .ws-card-header { display: flex; align-items: center; gap: 5px; min-height: 29px; }
 #panel-features .ws-card-header h3 {
   margin: 0 auto 0 0;
-  color: #5e19ea !important;
+  color: #1e293b !important;
   background: none !important;
   -webkit-text-fill-color: currentColor !important;
   font: 600 14px/1.3 Inter, sans-serif !important;
 }
-#panel-features .ws-card-header button { flex-shrink: 0; }
-#wsRefresh {
-  display: inline-grid;
-  place-items: center;
-  width: 26px;
-  height: 26px;
-  padding: 0;
+#panel-features .ws-card > .ws-card-header h3 {
+  font: 700 13px/1.3 "Plus Jakarta Sans", "Inter", sans-serif !important;
+  text-transform: uppercase;
 }
+#wsMetrics { max-height: 32vh; overflow-y: auto; }
+#panel-features .ws-card-header button { flex-shrink: 0; }
 #wsLoadStatus { margin: 0 0 4px; font: 400 13px/1.4 Inter, sans-serif; }
 #panel-features .ws-card-body:not([hidden]) { margin-top: 5px; padding-top: 6px; border-top: 1px solid #eeeaf4; }
 #panel-features :is(.ws-layer, .ws-file-layer) {
@@ -2966,17 +2979,32 @@ body {
 #panel-features .ws-subfolder h3 { display: flex; align-items: center; gap: 6px; text-transform: none; }
 .ws-glyph { width: 18px; height: 18px; flex: 0 0 18px; color: #6633be; }
 #wsInfoAction { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 12px; }
-#wsInfoAction:has(> button:nth-child(3):last-child) {
+#wsGlobalStatus:empty { display: none; }
+#wsGlobalStatus { font: 12px/1.4 Inter, sans-serif; color: #596579; }
+#wsGlobalFolder + #wsGlobalStatus + .ws-subfolder { border-top: 1px solid var(--panel-border); margin-top: 4px; padding-top: 4px; }
+#wsInfoAction:has(> button:nth-child(3)) { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+#wsInfoAction:has(> button:first-child:nth-last-child(2)) {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) minmax(0, 1.12fr);
-  align-items: stretch;
-  gap: 5px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
-#wsInfo #wsInfoAction:has(> button:nth-child(3):last-child) > button {
-  min-height: 32px;
-  padding: 5px;
-  font-size: 11px;
-  line-height: 1.2;
+#wsInfo #wsInfoAction > button, #wsGlobalRoi, #wsFileRoi {
+  min-height: 34px;
+  padding: 6px 4px;
+  border: 1px solid #cbd5e1;
+  border-radius: 7px;
+  background: white;
+  color: #1e293b;
+  font: 600 12px/1.3 "Plus Jakarta Sans", Inter, sans-serif;
+  cursor: pointer;
+}
+#wsInfo #wsInfoAction > button:enabled:hover, #wsGlobalRoi:enabled:hover, #wsFileRoi:enabled:hover {
+  background: #5e19ea;
+  border-color: #5e19ea;
+  color: white;
+}
+#wsInfoAction > button:focus-visible, #wsFileRoi:focus-visible {
+  outline: 2px solid #5e19ea;
+  outline-offset: 2px;
 }
 #wsVolumeFootprint {
   margin: 0 0 12px;
@@ -2990,7 +3018,8 @@ body {
 #wsVolumeFootprint polygon { fill: #e6d7fc; stroke: #6633be; stroke-width: 1.8; stroke-linejoin: round; }
 #wsCustomFolders .ws-subfolder { border-top: 1px solid var(--panel-border); margin-top: 4px; padding-top: 4px; }
 #wsCustomFolders h3 > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ws-folder-edit-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 4px 0; }
+.ws-folder-edit-actions { display: flex; flex: 0 0 auto; gap: 4px; align-items: center; }
+#wsCustomFolders h3 { min-width: 0; }
 #wsFolderStatus { color: #625b72; font-size: 12px; }
 .ws-icon-action {
   display: inline-grid;
@@ -3013,7 +3042,23 @@ body {
 #wsFolderStatus:empty, #wsFileStatus:empty { display: none; }
 #wsFileStatus { color: #625b72; font-size: 12px; }
 .ws-custom-folder-files { max-height: min(34vh, 310px); overflow-y: auto; }
-#panel-features .ws-file-layer { gap: 6px; }
+#wsFolderDrawDialog [hidden] { display: none !important; }
+#wsCreateLayer {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin-bottom: 8px;
+  padding: 8px 6px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #1e293b;
+}
+#panel-features :is(.folder-header > span, .ws-pick, .item-title, .ws-layer-name) { color: #1e293b !important; }
+#panel-features :is(.ws-glyph, .folder-header > svg) { color: #5e19ea; }
+#panel-features :is(.ws-layer, .ws-file-layer) input:checked + .ui-toggle-slider::before { transform: translateX(14px); }
+#panel-features .ws-file-layer { gap: 6px; border-radius: 0; }
 #panel-features .ws-file-layer .ws-pick { padding: 0; gap: 7px; }
 #panel-features .ws-file-layer .ws-pick > span {
   display: flex;
@@ -3021,8 +3066,9 @@ body {
   min-width: 0;
   gap: 6px;
 }
-#panel-features .ws-file-layer .ws-file-name { overflow: hidden; text-overflow: ellipsis; }
 #panel-features .ws-file-layer .ws-pick small { flex-shrink: 0; font-size: 11px; }
-.ws-file-type { color: #625b72; font-size: 11px; white-space: nowrap; }
+.file-name-viewport { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.file-name-viewport.file-name-scrolling { text-overflow: clip; }
+.file-name-scrolling > span { display: inline-block; }
 #wsFolderDrawChoices { display: grid; gap: 6px; }
 #wsFolderDrawChoices button { display: flex; align-items: center; gap: 8px; padding: 8px; text-align: left; }

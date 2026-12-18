@@ -393,16 +393,13 @@
     <div class="ws-subfolder">
       <div class="ws-card-header">
         <h3><svg class="ws-glyph" aria-hidden="true"><use href="#wsIconFolder"></use></svg><span></span></h3>
-        <button type="button" class="cat-action-btn ws-folder-edit" aria-expanded="false">
-          <svg width="13" height="13" aria-hidden="true"><use href="#wsIconEdit"></use></svg>
-        </button>
+        <div class="ws-folder-edit-actions" hidden>
+          <button type="button" class="ws-icon-action" aria-label="Rename folder" title="Rename folder"><svg width="14" height="14" aria-hidden="true"><use href="#wsIconEdit"></use></svg></button>
+          <button type="button" class="ws-icon-action ws-delete" aria-label="Delete folder" title="Delete folder"><svg width="14" height="14" aria-hidden="true"><use href="#wsIconDelete"></use></svg></button>
+        </div>
         <label class="ui-toggle"><input type="checkbox"><span class="ui-toggle-slider"></span></label>
         <button type="button" class="ws-add-icon">+</button>
         <button type="button" class="ws-expand-icon" aria-expanded="false"><span class="ws-chevron" aria-hidden="true"></span></button>
-      </div>
-      <div class="ws-folder-edit-actions" hidden>
-        <button type="button" class="ws-icon-action" aria-label="Rename folder" title="Rename folder"><svg width="14" height="14" aria-hidden="true"><use href="#wsIconEdit"></use></svg></button>
-        <button type="button" class="ws-icon-action ws-delete" aria-label="Delete folder" title="Delete folder"><svg width="14" height="14" aria-hidden="true"><use href="#wsIconDelete"></use></svg></button>
       </div>
       <div class="ws-card-body ws-custom-folder-files" hidden></div>
     </div>
@@ -416,6 +413,10 @@
         <button id="btnInfoRenameTitle" class="btn-info-rename-trigger hidden" title="Rename Feature">
           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path></svg>
         </button>
+      </div>
+      <div id="fileNavigation" hidden>
+        <button type="button" aria-label="Previous visible file" title="Previous visible file">‹</button>
+        <button type="button" aria-label="Next visible file" title="Next visible file">›</button>
       </div>
       <button id="closeInfoPanelBtn" class="unified-info-close" title="Close Panel">&times;</button>
     </div>
@@ -547,7 +548,8 @@
       </div>
     </div>
     <!-- Viewport 3: Box / Regular ROI Metrics -->
-    <button type="button" id="wsFileRoi" class="ws-link hidden">Save ROI to Workbench</button>
+    <button type="button" id="wsGlobalRoi" class="ws-link hidden">Save to Global</button>
+    <button type="button" id="wsFileRoi" class="ws-link hidden">Save to Planning</button>
     <div id="infoViewBoxRoi" class="info-viewport hidden">
       <div style="display: flex; flex-direction: column; gap: 8px; font-size: 12px; padding: 4px 0;">
         <div style="display: flex; justify-content: space-between;"><span style="color: var(--muted);">Type:</span><strong style="color: var(--purple-primary);">Box (Rectangular) ROI</strong></div>
@@ -1046,18 +1048,24 @@
         <div class="flyout-group left-group active" id="panel-features">
           <section class="feature-group-card ws-card ws-layers">
             <div class="ws-card-header">
-              <h3>Layers &amp; Features</h3>
+              <h3>Planning</h3>
               <button type="button" id="wsManageFeatures" class="cat-action-btn" aria-label="Manage folders" aria-pressed="false" title="Manage folders"><svg width="13" height="13" aria-hidden="true"><use href="#wsIconEdit"></use></svg></button>
               <button type="button" id="wsAddFolder" class="ws-add-icon" title="New feature folder" aria-label="New feature folder">+</button>
-              <button type="button" id="wsFeaturesDisclosure" class="ws-expand-icon" aria-expanded="true" aria-controls="wsFeaturesBody" aria-label="Expand or collapse layers and features"><span class="ws-chevron" aria-hidden="true"></span></button>
+              <button type="button" id="wsFeaturesDisclosure" class="ws-expand-icon" aria-expanded="true" aria-controls="wsFeaturesBody" aria-label="Expand or collapse planning"><span class="ws-chevron" aria-hidden="true"></span></button>
             </div>
             <div id="wsFeaturesBody" class="feature-group-body ws-card-body">
+              <button type="button" class="btn" id="wsCreateLayer" aria-haspopup="dialog" aria-controls="wsFolderDrawDialog">
+                <svg width="13" height="13" aria-hidden="true"><use href="#wsIconEdit"></use></svg>
+                Create Layer
+              </button>
+              <div id="wsGlobalFolder"></div>
+              <p id="wsGlobalStatus" role="status"></p>
               <div class="ws-subfolder">
                 <div class="ws-card-header">
-                  <h3><svg class="ws-glyph" aria-hidden="true"><use href="#wsIconFolder"></use></svg> Layers</h3>
+                  <h3><svg class="ws-glyph" aria-hidden="true"><use href="#wsIconFolder"></use></svg> Topography</h3>
                   <label class="ui-toggle"><input type="checkbox" id="wsTopoAll" disabled aria-label="Show all layers"><span class="ui-toggle-slider"></span></label>
                   <button type="button" class="ws-add-icon" id="wsAddLayer" title="Add layer" aria-label="Add layer">+</button>
-                  <button type="button" id="wsTopoDisclosure" class="ws-expand-icon" aria-expanded="false" aria-controls="wsTopoList" aria-label="Expand or collapse layers"><span class="ws-chevron" aria-hidden="true"></span></button>
+                  <button type="button" id="wsTopoDisclosure" class="ws-expand-icon" aria-expanded="false" aria-controls="wsTopoList" aria-label="Expand or collapse topography"><span class="ws-chevron" aria-hidden="true"></span></button>
                 </div>
                 <div id="wsTopoList" class="feature-group-body ws-card-body" hidden>
                   <div id="wsConfiguredLayers"></div>
@@ -1065,35 +1073,12 @@
                   <small id="wsEmptyLayers">No layers for this survey yet.</small>
                 </div>
               </div>
-              <div id="wsPointsFolder" class="ws-subfolder">
-                <div class="ws-card-header">
-                  <h3><svg class="ws-glyph" aria-hidden="true"><use href="#wsIconFolder"></use></svg> <span id="wsPointsFolderName">Points</span> <span id="wsPointCount"></span></h3>
-                  <label class="ui-toggle"><input type="checkbox" id="wsPointsAll" aria-label="Show all point drawings" disabled><span class="ui-toggle-slider"></span></label>
-                  <button type="button" id="wsAddPoints" class="ws-add-icon" title="Draw points" aria-label="Draw points">+</button>
-                  <button type="button" id="wsPointsDisclosure" class="ws-expand-icon" aria-expanded="false" aria-controls="wsPoints" aria-label="Expand or collapse points"><span class="ws-chevron" aria-hidden="true"></span></button>
-                </div>
-                <div id="wsPointsEditActions" class="ws-folder-edit-actions" hidden>
-                  <button id="wsRenamePoints" type="button" class="ws-icon-action" aria-label="Rename folder" title="Rename folder"><svg width="14" height="14" aria-hidden="true"><use href="#wsIconEdit"></use></svg></button>
-                  <button id="wsDeletePoints" type="button" class="ws-icon-action ws-delete" aria-label="Delete folder" title="Delete folder"><svg width="14" height="14" aria-hidden="true"><use href="#wsIconDelete"></use></svg></button>
-                </div>
-                <div id="wsPoints" class="feature-group-body ws-card-body" hidden></div>
-              </div>
               <div id="wsCustomFolders"></div>
+              <p id="wsLoadStatus" role="status"></p>
               <p id="wsFolderStatus" role="status"></p>
             </div>
           </section>
           <div id="wsDrawingTools" class="ws-drawing-tools" hidden><span id="wsDrawingHint"></span><button id="wsFinish" type="button">Finish volume</button><button id="wsCancel" type="button">Cancel</button></div>
-          <section class="feature-group-card ws-card">
-            <div class="ws-card-header">
-              <h3>Recent Files</h3>
-              <button type="button" id="wsRefresh" title="Refresh survey drawings" aria-label="Refresh survey drawings">↻</button>
-              <button type="button" id="wsRecentDisclosure" class="ws-expand-icon" aria-expanded="false" aria-controls="wsRecentPanel" aria-label="Expand or collapse recent drawings"><span class="ws-chevron" aria-hidden="true"></span></button>
-            </div>
-            <div id="wsRecentPanel" class="feature-group-body ws-card-body" hidden>
-              <p id="wsLoadStatus" role="status"></p>
-              <div id="wsRecent"></div>
-            </div>
-          </section>
           <div class="feature-group-card ws-card">
             <div id="featuresLinesHeader" class="ws-card-header">
               <h3>Path Profiles</h3>

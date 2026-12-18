@@ -21,7 +21,7 @@ import { clearAllLeftPanelState } from "../services/clearState.js";
  * @param {function(number, number): number} elevationAt - Terrain elevation sampler at (x, y).
  * @returns {{referenceElevation: number, cutVolume: number, fillVolume: number, netVolume: number, perimeter: number, area2D: number}} Volume metrics.
  */
-function polygonVolumeMetrics(coords, holes, elevationAt) {
+export function polygonVolumeMetrics(coords, holes, elevationAt) {
   // 1. Calculate 3D Perimeter and Average Reference Elevation
   let perimeter = 0;
   let sumElevation = 0;

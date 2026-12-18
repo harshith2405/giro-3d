@@ -1,3 +1,4 @@
+import { syncSavedEyes } from "../ui/fileControls.js";
 // src/tools/canvasInteractions.js
 // Canvas Mouse/Pointer Handlers, Global Keyboard Shortcuts, Navigation & Toolbar Sync
 
@@ -193,7 +194,7 @@ export function initCanvasInteractions() {
   // Double click handler
   canvas.addEventListener("dblclick", e => {
     if (state.workspaceDrawingKind) {
-      if (state.workspaceDrawingKind !== "Line" && e.button === 0 && !e.ctrlKey && !isCtrlPanActive) {
+      if (state.workspaceDrawingKind === "Volume" && e.button === 0 && !e.ctrlKey && !isCtrlPanActive) {
         document.getElementById("wsFinish").click();
       }
       return;
@@ -525,6 +526,7 @@ export function initCanvasInteractions() {
 
       state.multiSelectedReportsMap.clear();
       state.multiSelectedVolumesMap.clear();
+      syncSavedEyes();
       state.isMultiSelectReports = false;
       state.isMultiSelectVolumes = false;
       const toggleReportsEl = document.getElementById("toggleViewAllReports");

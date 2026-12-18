@@ -1,3 +1,4 @@
+import { fileEye, fileInfo, refreshNavigation } from "./fileControls.js";
 import ColorLayer from "@giro3d/giro3d/core/layer/ColorLayer.js";
 import VectorSource from "@giro3d/giro3d/sources/VectorSource.js";
 import GeoJSON from "ol/format/GeoJSON.js";
@@ -204,6 +205,7 @@ export function initTopography(namedLayers, toggleNamedLayers) {
     const count = entries.filter(e => e.enabled).length + named.filter(layer => layer.enabled).length;
     emptyNote.textContent = loading ? "Loading topography layers…" : "No layers for this survey yet.";
     emptyNote.hidden = !loading && total > 0;
+    refreshNavigation();
     master.disabled = !total;
     master.checked = count > 0;
     master.indeterminate = count > 0 && count < total;
@@ -218,7 +220,7 @@ export function initTopography(namedLayers, toggleNamedLayers) {
    * @returns {{ status: HTMLElement, check: HTMLInputElement }}
    */
   function createRow(labelText, color, initialCount, onToggle) {
-    const row = document.createElement("label");
+    const row = document.createElement("div");
     row.className = "ws-layer";
     const swatch = document.createElement("i");
     swatch.style.backgroundColor = color;
@@ -229,13 +231,16 @@ export function initTopography(namedLayers, toggleNamedLayers) {
     status.textContent = initialCount ? "(" + initialCount + ")" : "";
     const check = document.createElement("input");
     check.type = "checkbox";
-    const switchLabel = document.createElement("span");
-    switchLabel.className = "ui-toggle";
-    const track = document.createElement("span");
-    track.className = "ui-toggle-slider";
-    switchLabel.append(check, track);
+    const key = "topography:" + labelText;
+    const inspect = () => {
+      if (!check.checked) check.click();
+      document.dispatchEvent(new CustomEvent("topography-info", { detail: { key, name: labelText, count: initialCount } }));
+    };
     name.append(" ", status);
-    row.append(swatch, name, switchLabel);
+    row.append(swatch, name, fileEye(key, labelText, check, inspect), fileInfo(labelText, inspect));
+    row.onclick = e => {
+      if (!e.target.closest("button, label")) check.click();
+    };
     list.append(row);
     check.onchange = () => onToggle(check.checked);
     return { status, check };

@@ -5,7 +5,8 @@ import { Vector3 } from "three";
 import { state } from "../core/state.js";
 import { projectToScreen } from "../core/camera.js";
 import { getDrapedPolygon3DPoints, buildProfile3DPointsFromElevations } from "./drapedMath.js";
-import { showUnifiedInfoPanel } from "../ui/infoPanel.js";
+import { fileFocus, syncSavedEyes } from "../ui/fileControls.js";
+import { showUnifiedInfoPanel, updateInfoPanelRenameTrigger } from "../ui/infoPanel.js";
 import { initCharts } from "./profileChart.js";
 
 /**
@@ -70,7 +71,14 @@ export function renderMapBadge(text, x, y, isFocused, onClick) {
  * @param {"VOLUME"|"PROFILE"} type - Feature category to inspect.
  */
 export function focusMultiFeature(id, type) {
+  const entry = (type === "VOLUME" ? state.multiSelectedVolumesMap : state.multiSelectedReportsMap).get(id);
+  if (!entry?.metadata) return;
   state.activeFocusedFeatureId = id;
+  state.currentViewingFeature = window.currentViewingFeature = {
+    type, name: entry.name, file: entry.file, metadata: entry.metadata, folder: entry.folderName,
+    pdfFile: entry.pdfFile, jsonFile: type === "PROFILE" ? entry.file : undefined
+  };
+  updateInfoPanelRenameTrigger(entry.name);
   if (type === "VOLUME") {
     const vol = state.multiSelectedVolumesMap.get(id);
     if (vol && vol.metadata) {
@@ -94,12 +102,20 @@ export function focusMultiFeature(id, type) {
         netEl.textContent = `${netSign}${netNum.toLocaleString(undefined, { maximumFractionDigits: 2 })} m³`;
         netEl.style.color = netNum >= 0 ? "#10b981" : "#ef4444";
       }
-      showUnifiedInfoPanel("VOLUME", "SAVED VOLUME", vol.metadata, true);
+      showUnifiedInfoPanel("VOLUME", "VOLUME: " + entry.name, vol.metadata, true);
     }
   } else if (type === "PROFILE") {
     const prof = state.multiSelectedReportsMap.get(id);
     if (prof && prof.metadata) {
       const m = prof.metadata;
+      state.currentProfileData = m.chartData?.currentProfileData || [];
+      if (m.startPoint && m.endPoint) {
+        state.measureStartPoint = new Vector3().copy(m.startPoint);
+        state.measureEndPoint = new Vector3().copy(m.endPoint);
+        state.currentProfilePoints3D = m.chartData?.elevations?.length
+          ? buildProfile3DPointsFromElevations(state.measureStartPoint, state.measureEndPoint, m.chartData.elevations)
+          : [];
+      }
       const profHoriz = document.getElementById("profileHoriz");
       const profVert = document.getElementById("profileVert");
       const prof3D = document.getElementById("profile3D");
@@ -111,7 +127,7 @@ export function focusMultiFeature(id, type) {
       const elevationMiniContainer = document.getElementById("elevationMiniContainer");
       if (elevationMiniContainer) elevationMiniContainer.classList.remove("hidden");
 
-      showUnifiedInfoPanel("PROFILE", "ELEVATION PROFILE", m, true);
+      showUnifiedInfoPanel("PROFILE", "PATH PROFILE: " + entry.name, m, true);
 
       if (m.chartData?.distances && m.chartData?.elevations) {
         if (state.miniChart && (state.miniChart.width === 0 || state.miniChart.height === 0)) {
@@ -121,6 +137,7 @@ export function focusMultiFeature(id, type) {
         const _savedDistances = m.chartData.distances;
         const _savedElevations = m.chartData.elevations;
         setTimeout(() => {
+          if (state.activeToolSaveData !== m || state.activeInfoTool !== "PROFILE") return;
           initCharts();
           if (state.miniChart) {
             state.miniChart.data.labels = _savedDistances;
@@ -164,6 +181,7 @@ export function focusMultiFeature(id, type) {
       }
     }
   }
+  fileFocus(type + ":" + id);
   updateMultiOverlaySvg();
 }
 
@@ -413,7 +431,7 @@ export function initMultiOverlayUI() {
           const rawName = metadata?.name || metadata?.title || pdfFile.fileName.split("/").pop().replace(".pdf", "").replace(/_/g, " ");
           state.multiSelectedReportsMap.set(uniqueId, {
             name: rawName,
-            pdfUrl: pdfFile.url,
+            pdfFile, pdfUrl: pdfFile.url,
             metadata,
             data: metadata,
             file: jsonFile,
@@ -428,6 +446,7 @@ export function initMultiOverlayUI() {
       state.multiSelectedReportsMap.clear();
       state.activeFocusedFeatureId = null;
     }
+    syncSavedEyes();
     updateMultiOverlaySvg();
   });
 
@@ -462,6 +481,7 @@ export function initMultiOverlayUI() {
       state.multiSelectedVolumesMap.clear();
       state.activeFocusedFeatureId = null;
     }
+    syncSavedEyes();
     updateMultiOverlaySvg();
   });
 

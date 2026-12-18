@@ -83,7 +83,7 @@ export function initViewportUI() {
       }
 
       // Reset left panel active drawing/measure state (preserves active clipped ROI & right panel overlays)
-      clearAllLeftPanelState(true);
+      clearAllLeftPanelState(true, ["panel-features", "panel-profile", "panel-volume"].includes(targetId));
     });
   });
 
@@ -102,19 +102,6 @@ export function initViewportUI() {
       list.hidden = !expanding;
       disclosure.setAttribute("aria-expanded", String(expanding));
 
-      if (expanding) {
-        if (header.id === "featuresLinesHeader") {
-          const volumeSvg = document.getElementById("volumeSvg");
-          if (volumeSvg) volumeSvg.style.display = "none";
-          state.multiSelectedVolumesMap?.clear();
-          if (typeof window.updateMultiOverlaySvg === "function") window.updateMultiOverlaySvg();
-        } else if (header.id === "featuresPolygonsHeader") {
-          const measureSvg = document.getElementById("measureSvg");
-          if (measureSvg) measureSvg.style.display = "none";
-          state.multiSelectedReportsMap?.clear();
-          if (typeof window.updateMultiOverlaySvg === "function") window.updateMultiOverlaySvg();
-        }
-      }
     });
   });
 }

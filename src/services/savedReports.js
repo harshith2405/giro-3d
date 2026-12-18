@@ -9,6 +9,7 @@ import { giroCrs } from "../config/crs.js";
 import { state } from "../core/state.js";
 import { getReportsFolder } from "../ui/roleGating.js";
 import { showCustomAlert, showCustomConfirm, showCustomPrompt } from "../ui/dialogs.js";
+import { setScrollableFileName } from "../ui/fileNameScroll.js";
 import { showQuickInfoPopover, hideQuickInfoPopover } from "../ui/popover.js";
 import { showUnifiedInfoPanel, updateInfoPanelRenameTrigger, syncFolderDropdowns, addKnownProfileFolder } from "../ui/infoPanel.js";
 import { listSurveyFiles, storageLocation, isDrawingFile, deleteFile } from "./api.js";
@@ -17,7 +18,8 @@ import { isFeatureInsideActiveRoi, showRoiWorkspaceNotice, hideRoiWorkspaceNotic
 import { buildProfile3DPointsFromElevations } from "../tools/drapedMath.js";
 import { updateMeasureSvg } from "../tools/measure.js";
 import { updateElevationProfile } from "../tools/profile.js";
-import { updateMultiOverlaySvg } from "../tools/multiOverlay.js";
+import { bindSavedEye, syncSavedEyes } from "../ui/fileControls.js";
+import { focusMultiFeature, updateMultiOverlaySvg } from "../tools/multiOverlay.js";
 import { initCharts } from "../tools/profileChart.js";
 
 /**
@@ -288,21 +290,24 @@ export async function fetchSavedReports() {
         </div>
       `;
 
-      const draw = document.createElement("button");
-      draw.type = "button";
-      draw.className = "ws-folder-draw";
-      draw.title = "Draw in " + folderName;
-      draw.setAttribute("aria-label", draw.title);
-      draw.textContent = "+";
-      draw.onclick = event => {
-        event.stopPropagation();
-        document.dispatchEvent(new CustomEvent("workspace-draw", { detail: { kind: "Line", folder: folderName } }));
-      };
       const actions = fHeader.lastElementChild;
       const disclosure = actions.querySelector(".ws-expand-icon");
       const visibility = actions.querySelector(".folder-view-toggle");
       visibility.querySelector("input").setAttribute("aria-label", "Show all in " + folderName);
-      actions.append(visibility, draw, disclosure);
+      actions.append(visibility, disclosure);
+      if (targetContainer !== featuresListLines) {
+        const draw = document.createElement("button");
+        draw.type = "button";
+        draw.className = "ws-folder-draw";
+        draw.title = "Draw in " + folderName;
+        draw.setAttribute("aria-label", draw.title);
+        draw.textContent = "+";
+        draw.onclick = event => {
+          event.stopPropagation();
+          document.dispatchEvent(new CustomEvent("workspace-draw", { detail: { kind: "Line", folder: folderName } }));
+        };
+        disclosure.before(draw);
+      }
 
       const folderToggle = fHeader.querySelector(".toggle-folder-view-reports");
       folderToggle?.addEventListener("change", async (e) => {
@@ -323,7 +328,7 @@ export async function fetchSavedReports() {
             if (meta) {
               state.multiSelectedReportsMap.set(uniqueId, {
                 name: rawName,
-                pdfUrl: pdfFile.url,
+                pdfFile, pdfUrl: pdfFile.url,
                 metadata: meta,
                 data: meta,
                 file: jsonFile,
@@ -338,6 +343,7 @@ export async function fetchSavedReports() {
             }
           }
         }
+        syncSavedEyes();
         updateMultiOverlaySvg();
       });
 
@@ -451,8 +457,7 @@ export async function fetchSavedReports() {
           item.innerHTML = `
             <div style="display: flex; align-items: center; flex: 1; min-width: 0; overflow: hidden; cursor: pointer; gap: 8px;">
               ${isFeaturesSection ? '<svg class="ws-glyph" aria-hidden="true"><use href="#wsIconLine"></use></svg>' : svg}
-              <span class="item-title" style="flex: 1; font-weight: 500; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" title="${rawName}">${rawName}</span>
-              ${isFeaturesSection ? '<span class="ws-file-type">Path profile</span>' : ""}
+              <span class="item-title" style="flex: 1; font-weight: 500; font-size: 14px;"></span>
             </div>
             <div style="display: flex; align-items: center; gap: 6px; flex-shrink: 0; margin-left: 8px;">
               ${renameProfileBtnHtml}
@@ -461,6 +466,8 @@ export async function fetchSavedReports() {
               ${infoBtnHtml}
             </div>
           `;
+
+          setScrollableFileName(item, item.querySelector(".item-title"), rawName);
 
           const renameBtn = item.querySelector(".btn-row-rename-profile");
           renameBtn?.addEventListener("click", async (e) => {
@@ -531,10 +538,7 @@ export async function fetchSavedReports() {
           };
 
           infoBtn?.addEventListener("mouseenter", triggerProfileQuickInfo);
-          infoBtn?.addEventListener("click", (e) => {
-            e.stopPropagation();
-            triggerProfileQuickInfo();
-          });
+
           infoBtn?.addEventListener("mouseleave", hideQuickInfoPopover);
 
           const delBtn = item.querySelector(".btn-row-delete-profile");
@@ -561,7 +565,10 @@ export async function fetchSavedReports() {
            * Prompts to restore the full map if the profile endpoints fall outside an active ROI clip.
            * @returns {Promise<void>}
            */
+          const fileId = jsonFile?.fileName || pdfFile.fileName;
+          const entry = { file: jsonFile, pdfFile, pdfUrl: pdfFile.url, metadata, data: metadata, name: rawName, folderName };
           const loadPathProfile = async () => {
+            hideQuickInfoPopover();
             let m = metadata;
             if (state.isTerrainClippedToRoi && m && (m.startPoint || m.startCoord) && (m.endPoint || m.endCoord)) {
               const p1 = m.startCoord || m.startPoint;
@@ -575,6 +582,13 @@ export async function fetchSavedReports() {
                 });
                 return;
               }
+            }
+            if (m?.chartData?.elevations?.length && m.startPoint && m.endPoint) {
+              hideRoiWorkspaceNotice();
+              state.multiSelectedReportsMap.set(fileId, entry);
+              syncSavedEyes();
+              focusMultiFeature(fileId, "PROFILE");
+              return;
             }
             hideRoiWorkspaceNotice();
             document.querySelectorAll(".saved-report-item").forEach(el => el.classList.remove("selected-item"));
@@ -673,52 +687,7 @@ export async function fetchSavedReports() {
             }
           };
 
-          item.addEventListener("click", (e) => {
-            if (e.target.closest("a.pdf-link") || e.target.closest(".btn-row-delete-icon") || e.target.closest(".btn-action-icon")) return;
-            if (e.target.closest("input")) return;
-
-            const reportName = rawName || pdfFile.fileName.split("/").pop().replace(".pdf", "");
-            const uniqueId = (jsonFile && jsonFile.fileName) ? jsonFile.fileName : pdfFile.fileName;
-
-            if (state.isMultiSelectReports) {
-              if (state.multiSelectedReportsMap.has(uniqueId)) {
-                state.multiSelectedReportsMap.delete(uniqueId);
-                item.classList.remove("selected-item");
-                if (state.activeFocusedFeatureId === uniqueId) {
-                  state.activeFocusedFeatureId = state.multiSelectedReportsMap.keys().next().value || null;
-                }
-                updateMultiOverlaySvg();
-              } else {
-                item.classList.add("selected-item");
-                state.activeFocusedFeatureId = uniqueId;
-                if (jsonFile && jsonFile.url) {
-                  const _url = jsonFile.url;
-                  const _cacheBuster = _url.includes("?") ? `&t=${Date.now()}` : `?t=${Date.now()}`;
-                  fetch(_url + _cacheBuster, { cache: "no-store" })
-                    .then(res => res.text())
-                    .then(text => {
-                      const m = JSON.parse(text);
-                      state.multiSelectedReportsMap.set(uniqueId, { file: jsonFile, metadata: m, data: m, name: reportName });
-                      showUnifiedInfoPanel("PROFILE", `PATH PROFILE: ${reportName}`, m, true);
-                      updateMultiOverlaySvg();
-                    }).catch(e => console.error("Error fetching report json", e));
-                } else {
-                  state.multiSelectedReportsMap.set(uniqueId, { file: jsonFile, metadata, data: metadata, name: reportName });
-                  showUnifiedInfoPanel("PROFILE", `PATH PROFILE: ${reportName}`, metadata, true);
-                  updateMultiOverlaySvg();
-                }
-              }
-            } else {
-              state.multiSelectedReportsMap.clear();
-              document.querySelectorAll("#reportsList .saved-report-item, #featuresListLines .saved-report-item").forEach(el => el.classList.remove("selected-item"));
-              item.classList.add("selected-item");
-              state.activeFocusedFeatureId = uniqueId;
-              state.multiSelectedReportsMap.set(uniqueId, { file: jsonFile, metadata, data: metadata, name: reportName });
-              loadPathProfile();
-              updateMultiOverlaySvg();
-            }
-          });
-
+          bindSavedEye(item, "PROFILE", fileId, entry, loadPathProfile, updateMultiOverlaySvg);
           fContent.appendChild(item);
         });
       }
@@ -734,6 +703,7 @@ export async function fetchSavedReports() {
       if (featuresListLines) renderProfileFolder(folderName, profileFolders[folderName], featuresListLines);
     });
 
+    syncSavedEyes();
     if (folderKeys.length === 0) {
       if (reportsList) reportsList.innerHTML = '<i style="color: var(--muted); padding: 4px;">No saved profiles yet.</i>';
       if (featuresListLines) featuresListLines.innerHTML = '<i style="color: var(--muted); padding: 4px;">No saved profiles yet.</i>';
@@ -760,7 +730,7 @@ export function toggleProfilesEditMode(enable = !state.isProfilesEditMode) {
   document.querySelectorAll(".btn-row-delete-profile").forEach(el => {
     el.style.display = state.isProfilesEditMode ? "inline-flex" : "none";
   });
-  document.querySelectorAll(".btn-row-rename-profile").forEach(el => {
+  document.querySelectorAll(".btn-row-rename-profile, .saved-report-item:has(.btn-row-rename-profile) .move-saved-file").forEach(el => {
     el.style.display = state.isProfilesEditMode ? "inline-flex" : "none";
   });
   document.querySelectorAll("#panel-profile .btn-delete-folder-trigger, #featuresListLines .btn-delete-folder-trigger").forEach(b => {

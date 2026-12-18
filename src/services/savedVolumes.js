@@ -1,18 +1,19 @@
 // src/services/savedVolumes.js
 // Saved Volumes Store, Folders, S3 Sync, Quick Info Popovers & Multi-Select
 
-import { Vector3 } from "three";
-import Coordinates from "@giro3d/giro3d/core/geographic/Coordinates.js";
-import { giroCrs } from "../config/crs.js";
 import { state } from "../core/state.js";
 import { showCustomAlert, showCustomConfirm, showCustomPrompt } from "../ui/dialogs.js";
+import { setScrollableFileName } from "../ui/fileNameScroll.js";
 import { showQuickInfoPopover, hideQuickInfoPopover } from "../ui/popover.js";
-import { showUnifiedInfoPanel, updateInfoPanelRenameTrigger, syncFolderDropdowns, addKnownVolumeFolder } from "../ui/infoPanel.js";
+import { syncFolderDropdowns, addKnownVolumeFolder } from "../ui/infoPanel.js";
 import { listSurveyFiles, storageLocation, isDrawingFile, deleteFile } from "./api.js";
-import { clearAllLeftPanelState, restoreFullMapIfClipped } from "./clearState.js";
+import { restoreFullMapIfClipped } from "./clearState.js";
 import { isFeatureInsideActiveRoi, showRoiWorkspaceNotice, hideRoiWorkspaceNotice } from "../tools/roiState.js";
 import { updateVolumeSvg } from "../tools/volume.js";
-import { updateMultiOverlaySvg } from "../tools/multiOverlay.js";
+import { bindSavedEye, syncSavedEyes } from "../ui/fileControls.js";
+import { focusMultiFeature, updateMultiOverlaySvg } from "../tools/multiOverlay.js";
+
+let volumeLoadVersion = 0;
 
 /**
  * Fetches saved volume JSON files for the active survey, groups them by folder, and renders both panels.
@@ -20,6 +21,9 @@ import { updateMultiOverlaySvg } from "../tools/multiOverlay.js";
  * @returns {Promise<void>}
  */
 export async function fetchSavedVolumes() {
+  const version = ++volumeLoadVersion;
+  const project = state.activeProject;
+  const isCurrent = () => version === volumeLoadVersion && project === state.activeProject;
   const volumesList = document.getElementById("volumesList");
   const featuresListPolygons = document.getElementById("featuresListPolygons");
   const volumesListLoading = document.getElementById("volumesListLoading");
@@ -28,16 +32,17 @@ export async function fetchSavedVolumes() {
   if (featuresListPolygons) featuresListPolygons.innerHTML = "";
 
   try {
-    if (!state.activeProject) return;
+    if (!project) return;
     let jsonFiles = [];
 
     try {
-      const files = await listSurveyFiles("volumes", state.activeProject);
+      const files = await listSurveyFiles("volumes", project);
       jsonFiles = files.filter(f => f && f.fileName && f.fileName.endsWith(".json"));
     } catch (netErr) {
       console.warn("Could not load volumes", netErr);
     }
 
+    if (!isCurrent()) return;
     if (volumesListLoading) volumesListLoading.style.display = "none";
 
     const volumeFolders = {};
@@ -63,6 +68,7 @@ export async function fetchSavedVolumes() {
         console.error("Error parsing volume json", e);
       }
     }
+    if (!isCurrent()) return;
     window._cachedAllVolumeItems = allVolumeItems;
 
     state.sessionCreatedVolumeFolders.forEach(f => {
@@ -108,21 +114,24 @@ export async function fetchSavedVolumes() {
         </div>
       `;
 
-      const draw = document.createElement("button");
-      draw.type = "button";
-      draw.className = "ws-folder-draw";
-      draw.title = "Draw in " + folderName;
-      draw.setAttribute("aria-label", draw.title);
-      draw.textContent = "+";
-      draw.onclick = event => {
-        event.stopPropagation();
-        document.dispatchEvent(new CustomEvent("workspace-draw", { detail: { kind: "Volume", folder: folderName } }));
-      };
       const actions = fHeader.lastElementChild;
       const disclosure = actions.querySelector(".ws-expand-icon");
       const visibility = actions.querySelector(".folder-view-toggle");
       visibility.querySelector("input").setAttribute("aria-label", "Show all in " + folderName);
-      actions.append(visibility, draw, disclosure);
+      actions.append(visibility, disclosure);
+      if (targetContainer !== featuresListPolygons) {
+        const draw = document.createElement("button");
+        draw.type = "button";
+        draw.className = "ws-folder-draw";
+        draw.title = "Draw in " + folderName;
+        draw.setAttribute("aria-label", draw.title);
+        draw.textContent = "+";
+        draw.onclick = event => {
+          event.stopPropagation();
+          document.dispatchEvent(new CustomEvent("workspace-draw", { detail: { kind: "Volume", folder: folderName } }));
+        };
+        disclosure.before(draw);
+      }
 
       const folderVolToggle = fHeader.querySelector(".toggle-folder-view-volumes");
       folderVolToggle?.addEventListener("change", (e) => {
@@ -147,6 +156,7 @@ export async function fetchSavedVolumes() {
             }
           }
         }
+        syncSavedEyes();
         updateMultiOverlaySvg();
       });
 
@@ -264,8 +274,7 @@ export async function fetchSavedVolumes() {
             <div style="display: flex; align-items: center; justify-content: space-between; width: 100%;">
               <div style="display: flex; align-items: center; flex: 1; min-width: 0; gap: 8px;">
                 ${isFeaturesSection ? '<svg class="ws-glyph" aria-hidden="true"><use href="#wsIconVolume"></use></svg>' : svg}
-                <span class="item-title" style="flex: 1; font-weight: 500; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="${niceName}">${niceName}</span>
-                ${isFeaturesSection ? '<span class="ws-file-type">Volume</span>' : ""}
+                <span class="item-title" style="flex: 1; font-weight: 500; font-size: 14px;"></span>
               </div>
               <div style="display: flex; align-items: center; gap: 6px; flex-shrink: 0; margin-left: 8px;">
                 ${renameVolBtnHtml}
@@ -274,6 +283,8 @@ export async function fetchSavedVolumes() {
               </div>
             </div>
           `;
+
+          setScrollableFileName(item, item.querySelector(".item-title"), niceName);
 
           const renameVolBtn = item.querySelector(".btn-row-rename-vol");
           renameVolBtn?.addEventListener("click", async (e) => {
@@ -339,10 +350,7 @@ export async function fetchSavedVolumes() {
           };
 
           infoVolBtn?.addEventListener("mouseenter", triggerVolumeQuickInfo);
-          infoVolBtn?.addEventListener("click", (e) => {
-            e.stopPropagation();
-            triggerVolumeQuickInfo();
-          });
+
           infoVolBtn?.addEventListener("mouseleave", hideQuickInfoPopover);
 
           const delVolBtn = item.querySelector(".btn-row-delete-vol");
@@ -366,7 +374,10 @@ export async function fetchSavedVolumes() {
            * Prompts to restore clipped ROI terrain (with a 400ms reload delay) if outside ROI bounds, and re-projects after `requestAnimationFrame` for fresh camera matrices.
            * @returns {Promise<void>}
            */
+          const fileId = file.fileName;
+          const entry = { file, metadata, data: metadata, name: niceName, folderName };
           const loadVolumeAction = async () => {
+            hideQuickInfoPopover();
             if (state.isTerrainClippedToRoi) {
               const pts = metadata?.points;
               if (pts && pts.length >= 3 && !isFeatureInsideActiveRoi(pts)) {
@@ -385,101 +396,12 @@ export async function fetchSavedVolumes() {
               }
             }
             hideRoiWorkspaceNotice();
-            document.querySelectorAll("#volumesList .saved-report-item, #featuresListPolygons .saved-report-item").forEach(el => el.classList.remove("selected-item"));
-            item.classList.add("selected-item");
-
-            try {
-              clearAllLeftPanelState();
-              state.measureMode = "VOLUME";
-              state.measureState = "FINISHED_VOLUME";
-
-              if (metadata) {
-                metadata.folder = folderName || metadata.folder || "";
-              }
-
-              state.currentViewingFeature = window.currentViewingFeature = {
-                type: "VOLUME",
-                name: niceName,
-                file,
-                metadata,
-                folder: folderName || metadata?.folder || ""
-              };
-              updateInfoPanelRenameTrigger(niceName);
-
-              state.volumePoints = metadata.points.map(p => ({
-                coord: new Coordinates(giroCrs, p.x, p.y, p.z),
-                point: new Vector3(p.x, p.y, p.z)
-              }));
-
-              updateVolumeSvg();
-              requestAnimationFrame(() => {
-                if (state.instance?.view?.camera) state.instance.view.camera.updateMatrixWorld(true);
-                updateVolumeSvg();
-              });
-
-              const volMiniArea = document.getElementById("volMiniArea");
-              const volMiniPerim = document.getElementById("volMiniPerim");
-              const volMiniCut = document.getElementById("volMiniCut");
-              const volMiniFill = document.getElementById("volMiniFill");
-              const volMiniNet = document.getElementById("volMiniNet");
-              const btnClearVolume = document.getElementById("btnClearVolume");
-
-              if (volMiniArea) volMiniArea.textContent = metadata.area2D;
-              if (volMiniPerim) volMiniPerim.textContent = metadata.perimeter;
-              if (volMiniCut) volMiniCut.textContent = metadata.cutVolume;
-              if (volMiniFill) volMiniFill.textContent = metadata.fillVolume;
-
-              if (volMiniNet) {
-                const cutNum = parseFloat(String(metadata.cutVolume || "").replace(/[^0-9.-]/g, "")) || 0;
-                const fillNum = parseFloat(String(metadata.fillVolume || "").replace(/[^0-9.-]/g, "")) || 0;
-                const netVal = metadata.netVolume || (cutNum - fillNum);
-                const netNum = (typeof netVal === "number") ? netVal : (parseFloat(String(netVal).replace(/[^0-9.-]/g, "")) || 0);
-                const netSign = netNum >= 0 ? "+" : "";
-                volMiniNet.textContent = `${netSign}${netNum.toLocaleString(undefined, { maximumFractionDigits: 2 })} m³`;
-                volMiniNet.style.color = netNum >= 0 ? "#10b981" : "#ef4444";
-              }
-
-              showUnifiedInfoPanel("VOLUME", `VOLUME: ${niceName}`, metadata, true);
-              if (btnClearVolume) btnClearVolume.disabled = false;
-
-            } catch (err) {
-              console.error("Failed to load volume metadata", err);
-              await showCustomAlert("Failed to load volume details.", "Error", "error");
-            }
+            state.multiSelectedVolumesMap.set(fileId, entry);
+            syncSavedEyes();
+            focusMultiFeature(fileId, "VOLUME");
           };
 
-          item.addEventListener("click", (e) => {
-            if (e.target.closest(".btn-row-delete-icon") || e.target.closest("button")) return;
-            if (e.target.closest("input")) return;
-
-            const uniqueId = file.fileName || metadata.name || "Volume";
-            const volName = niceName || metadata.name || file.fileName.split("/").pop().replace(".json", "");
-
-            if (state.isMultiSelectVolumes) {
-              if (state.multiSelectedVolumesMap.has(uniqueId)) {
-                state.multiSelectedVolumesMap.delete(uniqueId);
-                item.classList.remove("selected-item");
-                if (state.activeFocusedFeatureId === uniqueId) {
-                  state.activeFocusedFeatureId = state.multiSelectedVolumesMap.keys().next().value || null;
-                }
-              } else {
-                state.multiSelectedVolumesMap.set(uniqueId, { file, metadata, data: metadata, name: volName });
-                item.classList.add("selected-item");
-                state.activeFocusedFeatureId = uniqueId;
-                showUnifiedInfoPanel("VOLUME", `VOLUME: ${volName}`, metadata, true);
-              }
-              updateMultiOverlaySvg();
-            } else {
-              state.multiSelectedVolumesMap.clear();
-              document.querySelectorAll("#volumesList .saved-report-item, #featuresListPolygons .saved-report-item").forEach(el => el.classList.remove("selected-item"));
-              item.classList.add("selected-item");
-              state.activeFocusedFeatureId = uniqueId;
-              state.multiSelectedVolumesMap.set(uniqueId, { file, metadata, data: metadata, name: volName });
-              loadVolumeAction();
-              updateMultiOverlaySvg();
-            }
-          });
-
+          bindSavedEye(item, "VOLUME", fileId, entry, loadVolumeAction, updateMultiOverlaySvg);
           fContent.appendChild(item);
         });
       }
@@ -494,12 +416,14 @@ export async function fetchSavedVolumes() {
       if (volumesList) renderFolder(folderName, volumeFolders[folderName], volumesList);
       if (featuresListPolygons) renderFolder(folderName, volumeFolders[folderName], featuresListPolygons);
     });
+    syncSavedEyes();
     if (volFolderKeys.length === 0) {
       if (volumesList) volumesList.innerHTML = '<i style="color: var(--muted); padding: 4px;">No saved volumes yet.</i>';
       if (featuresListPolygons) featuresListPolygons.innerHTML = '<i style="color: var(--muted); padding: 4px;">No saved volumes yet.</i>';
     }
 
   } catch (err) {
+    if (!isCurrent()) return;
     console.error(err);
     if (volumesList) volumesList.innerHTML = '<i style="color: #ef4444; padding: 4px;">Error loading volumes.</i>';
     if (featuresListPolygons) featuresListPolygons.innerHTML = '<i style="color: #ef4444; padding: 4px;">Error loading volumes.</i>';
@@ -518,7 +442,7 @@ export function toggleVolumesEditMode(enable = !state.isVolumesEditMode) {
   document.querySelectorAll(".btn-row-delete-vol").forEach(el => {
     el.style.display = state.isVolumesEditMode ? "inline-flex" : "none";
   });
-  document.querySelectorAll(".btn-row-rename-vol").forEach(el => {
+  document.querySelectorAll(".btn-row-rename-vol, .saved-report-item:has(.btn-row-rename-vol) .move-saved-file").forEach(el => {
     el.style.display = state.isVolumesEditMode ? "inline-flex" : "none";
   });
   document.querySelectorAll("#panel-volume .btn-delete-folder-trigger, #featuresListPolygons .btn-delete-folder-trigger").forEach(b => {

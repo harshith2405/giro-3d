@@ -140,6 +140,11 @@ export function calculateVolumeMetrics() {
     coords, [], (x, y) => map.getElevationFast(x, y)?.elevation ?? 0
   );
 
+  if (state.planningSketch) {
+    state.activeToolSaveData = { area2D, perimeter, cutVolume, fillVolume, netVolume, coords };
+    return;
+  }
+
   // 4. Update UI
   const areaEl = document.getElementById("volMiniArea");
   const perimEl = document.getElementById("volMiniPerim");

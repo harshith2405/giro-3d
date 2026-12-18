@@ -391,7 +391,7 @@
   </dialog>
   <template id="wsCustomFolder">
     <div class="ws-subfolder">
-      <div class="ws-card-header">
+      <div class="ws-card-header folder-header">
         <h3><svg class="ws-glyph" aria-hidden="true"><use href="#wsIconFolder"></use></svg><span></span></h3>
         <div class="ws-folder-edit-actions" hidden>
           <button type="button" class="ws-icon-action" aria-label="Rename folder" title="Rename folder"><svg width="14" height="14" aria-hidden="true"><use href="#wsIconEdit"></use></svg></button>
@@ -548,7 +548,6 @@
       </div>
     </div>
     <!-- Viewport 3: Box / Regular ROI Metrics -->
-    <button type="button" id="wsGlobalRoi" class="ws-link hidden">Save to Global</button>
     <button type="button" id="wsFileRoi" class="ws-link hidden">Save to Planning</button>
     <div id="infoViewBoxRoi" class="info-viewport hidden">
       <div style="display: flex; flex-direction: column; gap: 8px; font-size: 12px; padding: 4px 0;">
@@ -1032,8 +1031,8 @@
             <summary class="ws-draw-trigger" title="Draw a feature" aria-label="Draw a feature"><svg width="18" height="18" aria-hidden="true"><use href="#wsIconDraw"></use></svg> Draw</summary>
             <div class="ws-menu-items">
               <button type="button" data-draw-kind="Point"><svg class="ws-glyph" aria-hidden="true"><use href="#wsIconPoint"></use></svg>Points</button>
-              <button type="button" data-draw-kind="Line"><svg class="ws-glyph" aria-hidden="true"><use href="#wsIconLine"></use></svg>Path profile</button>
-              <button type="button" data-draw-kind="Volume"><svg class="ws-glyph" aria-hidden="true"><use href="#wsIconVolume"></use></svg>Volume</button>
+              <button type="button" data-draw-kind="Line"><svg class="ws-glyph" aria-hidden="true"><use href="#wsIconLine"></use></svg>Line</button>
+              <button type="button" data-draw-kind="Volume"><svg class="ws-glyph" aria-hidden="true"><use href="#wsIconVolume"></use></svg>Area</button>
             </div>
           </details>
           <button id="toggleFlyoutPanel" style="background: none; border: none; font-size: 14px; cursor: pointer; color: var(--muted); padding: 0 5px;" title="Close Panel">◀</button>
@@ -1061,7 +1060,7 @@
               <div id="wsGlobalFolder"></div>
               <p id="wsGlobalStatus" role="status"></p>
               <div class="ws-subfolder">
-                <div class="ws-card-header">
+                <div class="ws-card-header folder-header">
                   <h3><svg class="ws-glyph" aria-hidden="true"><use href="#wsIconFolder"></use></svg> Topography</h3>
                   <label class="ui-toggle"><input type="checkbox" id="wsTopoAll" disabled aria-label="Show all layers"><span class="ui-toggle-slider"></span></label>
                   <button type="button" class="ws-add-icon" id="wsAddLayer" title="Add layer" aria-label="Add layer">+</button>

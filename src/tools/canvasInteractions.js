@@ -293,7 +293,7 @@ export function initCanvasInteractions() {
           updateMeasureSvg();
 
           if (workspaceProfile) {
-            setLiveGuidance("📏", "Move to preview the profile, then click the end point.");
+            setLiveGuidance("📏", state.planningSketch ? "Click the end point." : "Move to preview the profile, then click the end point.");
             lastWorkspaceProfilePreview = performance.now();
             updateElevationProfile(true);
           } else if (state.measureMode === "SIMPLE" && measureSimpleHint) {

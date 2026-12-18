@@ -66,6 +66,7 @@ export const state = {
   // Simple / Path Profile / Volume Measurements
   measureState: "IDLE", // IDLE | SELECTING | FINISHED | FINISHED_VOLUME | FINISHED_POINT | FINISHED_ROI_POLY | SELECTING_POINT
   workspaceDrawingKind: null,
+  planningSketch: false,
   measureMode: "NONE", // NONE | SIMPLE | PROFILE | REDRAW | VOLUME | POINT | ROI_POLY
   measureStartPoint: null,
   measureEndPoint: null,

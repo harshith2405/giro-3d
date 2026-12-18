@@ -12,7 +12,7 @@ import { showCustomAlert, showCustomConfirm, showCustomPrompt } from "./dialogs.
 import { setScrollableFileName } from "./fileNameScroll.js";
 import { buildProfile3DPointsFromElevations, getDrapedPolygon3DPoints } from "../tools/drapedMath.js";
 import { initCharts } from "../tools/profileChart.js";
-import { polygonVolumeMetrics, primaryGroundVolume } from "../tools/volume.js";
+import { polygonVolumeMetrics } from "../tools/volume.js";
 import { initTopography } from "./workspaceTopography.js";
 
 /**
@@ -141,17 +141,20 @@ async function copyGlobal(source, record, name) {
   globalStatus("Saved to Global.");
 }
 
-function moveFile(record, fromFolder, saveOnly = false) {
+function planningFolders(source, preferredId, excludeId) {
+  const folders = [globalFolder, ...featureFolders(source)].filter(f => f.id !== excludeId);
+  const picker = el("wsFolder");
+  picker.replaceChildren(...folders.map(f => new Option(f.name, f.id)), new Option("＋ New folder", ""));
+  picker.value = folders.some(f => f.id === preferredId) ? preferredId
+    : folders.find(f => f.id !== globalFolder.id)?.id || "";
+}
+
+function moveFile(record, fromFolder) {
   const source = book;
   const global = record.scope === "global";
-  if (!source.globalReady && saveOnly) return showCustomAlert("Global is unavailable. Reopen Workbench to retry.", "Global", "error");
-  const folders = saveOnly ? [globalFolder] : [globalFolder, layersFolder, ...featureFolders(source)];
-  const options = folders.filter(f => f.id !== fromFolder).map(f => new Option(f.name, f.id));
-  if (!saveOnly) options.push(new Option("＋ New folder", ""));
-  el("wsFolder").replaceChildren(...options);
-  const title = saveOnly ? "Save to Global" : fromFolder ? "Move file" : "Add to Planning";
-  const name = source.drafts.has(record.id) ? el("wsPointName").value.trim() || record.name : record.name;
-  openFolderPicker(name, title, saveOnly ? "Save" : fromFolder ? "Move" : "Add", async (name, folderId) => {
+  planningFolders(source, undefined, fromFolder);
+  const title = fromFolder ? "Move file" : "Add to Planning";
+  openFolderPicker(record.name, title, fromFolder ? "Move" : "Add", async (name, folderId) => {
     if (source !== book) return;
     const toGlobal = folderId === globalFolder.id;
     let stored = false;
@@ -194,8 +197,7 @@ function moveFile(record, fromFolder, saveOnly = false) {
       if (book === source) await showCustomAlert(stored ? "Destination saved. Couldn’t remove the source. Both are retained." : err.message || "Save failed. Please retry.", title, "error");
     }
   }, { validate: name => featureFolderError(source, name), save: name => saveNewFeatureFolder(source, name) });
-  el("wsFolder").parentElement.hidden = saveOnly;
-  el("wsName").readOnly = !saveOnly;
+  el("wsName").readOnly = true;
 }
 
 
@@ -298,7 +300,9 @@ function item(r) {
     detail.textContent = job.failed ? "Save failed" : "Saving…";
     label.append(detail);
   }
-  pick.append(icon, label);
+  const simple = kind === "Line" || kind === "Volume";
+  if (!simple || r.missing) pick.append(icon);
+  pick.append(label);
   pick.disabled = Boolean(r.missing);
   row.append(pick);
   if (r.missing) return row;
@@ -312,7 +316,14 @@ function item(r) {
     render();
   };
   const inspect = () => select(r);
-  row.append(fileEye("planning:" + r.id, r.name, check, inspect), fileInfo(r.name, inspect));
+  const info = fileInfo(r.name, inspect);
+  if (simple) {
+    info.className = "ws-shape-preview";
+    info.title = "Preview " + (kind === "Line" ? "line" : "area") + " — " + r.name;
+    info.setAttribute("aria-label", info.title);
+    info.replaceChildren(icon);
+  }
+  row.append(fileEye("planning:" + r.id, r.name, check, inspect), info);
   if (job?.failed) row.append(button("Retry", () => persist(book, job.record, job.options), "ws-link"));
   return row;
 }
@@ -568,9 +579,6 @@ async function drawInFeatureFolder(folder) {
   el("wsFolderDrawTitle").textContent = folder ? "Add to " + folder.name : "Create Layer";
   const choices = [...el("workspaceDrawMenu").querySelectorAll("[data-draw-kind]")].map(original => {
     const choice = original.cloneNode(true);
-    if ((!folder || folder.scope === "global") && original.dataset.drawKind !== "Point") {
-      choice.lastChild.textContent = original.dataset.drawKind === "Line" ? " Lines" : " Area";
-    }
     delete choice.dataset.drawKind;
     choice.onclick = () => {
       dialog.close();
@@ -645,6 +653,12 @@ function renderFeatureFolders(folders, drawings) {
     }
 
     const editing = Boolean(book.editFeatures);
+    if (global) {
+      const note = document.createElement("p");
+      note.className = "ws-global-note";
+      note.textContent = "Files in Global are available in every survey of this project.";
+      body.append(note);
+    }
     body.append(...files.map(file => featureRow(file, folder.id, editing)));
     if (!files.length) {
       const empty = document.createElement("small");
@@ -667,6 +681,9 @@ function renderFeatureFolders(folders, drawings) {
       render();
     };
     add.onclick = () => drawInFeatureFolder(folder);
+    header.onclick = e => {
+      if (!e.target.closest("button, label, input")) expand.click();
+    };
     expand.onclick = () => {
       body.hidden = !body.hidden;
       if (body.hidden) book.openFolders.delete(folder.id);
@@ -696,17 +713,15 @@ function originalDrawing(record) {
 
 function chooseFeatureFolder(record) {
   const source = book;
-  const select = el("wsFolder");
-  select.replaceChildren(...[globalFolder, layersFolder, ...featureFolders(source)].map(folder => new Option(folder.name, folder.id)), new Option("＋ New folder", ""));
   const preferredId = record.featureFolderId || preferredDestinations.get(record)?.featureFolderId;
-  select.value = source.rows.get(preferredId)?.kind === "Folder" ? preferredId : layersFolder.id;
+  planningFolders(source, preferredId);
   const filed = Boolean(record.folder || record.legacy);
   const drawingName = filed ? record.name : el("wsPointName").value.trim() || record.name;
   openFolderPicker(drawingName, filed ? "Add to Planning" : "Save to Planning", filed ? "Add" : "Save", async (name, featureFolderId) => {
     if (book !== source) return;
     if (featureFolderId === globalFolder.id) {
       try { await copyGlobal(source, record, name); }
-      catch (err) { await showCustomAlert(err.message, "Save to Global", "error"); }
+      catch (err) { await showCustomAlert(err.message, "Save to Planning", "error"); }
       return;
     }
     const original = filed ? record : originalDrawing({ ...record, name });
@@ -776,9 +791,10 @@ async function refresh() {
       selected = null;
       if (state.activeInfoTool === "WORKSPACE") el("unifiedInfoPanel").classList.add("hidden");
     }
-  } catch {
+  } catch (error) {
     if (version !== loadVersion || source !== book) return;
-    source.status = "Couldn’t load drawings. Reopen Workbench to retry.";
+    source.status = "";
+    console.warn("Planning refresh failed", error);
   }
   render();
 }
@@ -827,7 +843,7 @@ function renderInfoAction(r) {
   const nameField = el("wsPointName").parentElement;
   if (r.scope === "global") {
     nameField.hidden = true;
-    box.textContent = "Global · Current survey" + (Number.isFinite(r.referenceElevation) ? " · Base " + r.referenceElevation.toFixed(2) + " m" : "");
+    box.textContent = "Global";
     return;
   }
   nameField.hidden = Boolean(r.folder || r.legacy);
@@ -862,10 +878,9 @@ function renderInfoAction(r) {
       box.append(button("Save to " + destinations[r.kind], saveToFolder, "ws-primary"));
     }
   }
-  if (!job && !destination?.direct && destination?.section !== "global") {
+  if (!job && !destination?.direct) {
     box.append(button(r.folder || r.legacy ? "Add to Planning" : "Save to Planning", () => chooseFeatureFolder(r), r.kind === "Point" ? "ws-primary" : "ws-link"));
   }
-  if (!job && !destination?.direct && destination?.section !== "planning") box.append(button("Save to Global", () => moveFile(r, null, true), "ws-link"));
 }
 
 /**
@@ -884,7 +899,7 @@ function layerDrawing(layer) {
 }
 
 /**
- * Renders info-panel filing actions and optional volume calculation controls for a selected Layer.
+ * Renders filing actions for a selected layer.
  * @param {object} layer
  */
 function layerActions(layer) {
@@ -895,28 +910,18 @@ function layerActions(layer) {
   renderInfoAction(drawing);
   el("unifiedInfoTitle").textContent = layer.name;
   if (job) box.append(job.failed ? button("Retry saving layer", () => persist(book, layer)) : "Saving layer…");
-  if (layer.featureKind !== "Volume") return;
-  box.append(button("Calculate volume", () => {
-    const result = el("wsLayerResult");
-    try {
-      const { referenceElevation, cutVolume, fillVolume } = primaryGroundVolume(layer.members[0]);
-      /** Formats a numeric metric with up to two fractional digits. */
-      const fmt = n => n.toLocaleString(undefined, { maximumFractionDigits: 2 });
-      result.textContent = "Cut " + fmt(cutVolume) + " m³ · Fill " + fmt(fillVolume) + " m³ · Ground reference " + fmt(referenceElevation) + " m";
-    } catch (error) {
-      result.textContent = error.message;
-    }
-  }, "ws-primary"));
 }
 
-function renderVolumeFootprint(record) {
+function renderShapePreview(record, analysis) {
   const figure = el("wsVolumeFootprint");
   figure.hidden = true;
-  if (record.kind !== "Volume" || !Array.isArray(record.points)) return;
-
-  const points = record.points.map(point => point?.coord || point)
+  const line = record.kind === "Line" && !analysis;
+  if (!line && record.kind !== "Volume") return;
+  const vertices2D = line ? [record.startPoint, record.endPoint] : record.points;
+  if (!Array.isArray(vertices2D)) return;
+  const points = vertices2D.map(point => point?.coord || point)
     .filter(point => Number.isFinite(point?.x) && Number.isFinite(point?.y));
-  if (points.length < 3) return;
+  if (points.length < (line ? 2 : 3)) return;
 
   let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
   for (const point of points) {
@@ -930,7 +935,7 @@ function renderVolumeFootprint(record) {
   const padding = 12;
   const spanX = maxX - minX;
   const spanY = maxY - minY;
-  if (!spanX || !spanY) return;
+  if (!spanX && !spanY) return;
 
   const scale = Math.min((width - 2 * padding) / spanX, (height - 2 * padding) / spanY);
   const left = (width - spanX * scale) / 2;
@@ -940,7 +945,10 @@ function renderVolumeFootprint(record) {
     const previewY = top + (maxY - y) * scale;
     return previewX.toFixed(2) + "," + previewY.toFixed(2);
   });
-  figure.querySelector("polygon").setAttribute("points", vertices.join(" "));
+  figure.querySelector("figcaption").textContent = line ? "Line" : analysis ? "Volume footprint" : "Area";
+  const shape = document.createElementNS("http://www.w3.org/2000/svg", line ? "polyline" : "polygon");
+  shape.setAttribute("points", vertices.join(" "));
+  figure.querySelector("svg").replaceChildren(shape);
   figure.hidden = false;
 }
 
@@ -952,7 +960,7 @@ function renderVolumeFootprint(record) {
 function select(record) {
   if (record.scope === "global") {
     try {
-      record = globalMeasure(book.global.get(record.id), true);
+      record = globalMeasure(book.global.get(record.id));
       globalStatus("");
       rememberVisibility([record], true);
     } catch (err) {
@@ -962,6 +970,7 @@ function select(record) {
   }
   if (activeDraw) clearAllLeftPanelState();
   const layer = record.kind === "Layer" ? record : null;
+  const analysis = preferredDestinations.get(record)?.direct;
   const r = layer ? layer.members[0] : record;
   if (selected !== record.id && book.drafts.has(selected) && !book.jobs.has(selected)) {
     visible.delete(selected);
@@ -973,9 +982,9 @@ function select(record) {
   showUnifiedInfoPanel("WORKSPACE", record.name, null);
   if (!book.drafts.has(record.id)) fileFocus("planning:" + record.id);
   el("wsLayerResult").textContent = "";
-  renderVolumeFootprint(r);
+  renderShapePreview(r, analysis);
   const group = layer?.featureKind === "Point" ? layer.members : r.members;
-  const fields = group
+  const fields = !analysis && (r.kind === "Line" || r.kind === "Volume") ? [] : group
     ? group.map((p, i) => [p.name || "Point " + (i + 1), p.lat.toFixed(6) + "°, " + p.lon.toFixed(6) + "°" + (r.scope === "global" ? " · " + p.elevation.toFixed(2) + " m" : "")])
     : r.kind === "Point" ? [
     ["Latitude", r.lat.toFixed(6) + "°"], ["Longitude", r.lon.toFixed(6) + "°"], ["Elevation", (r.elevation ?? r.point.z).toFixed(2) + " m"]
@@ -989,7 +998,7 @@ function select(record) {
     desc.textContent = value;
     return [term, desc];
   }));
-  if (r.kind === "Line") {
+  if (analysis && r.kind === "Line") {
     el("wsMetrics").replaceChildren();
     const chart = r.chartData;
     state.currentProfileData = chart.currentProfileData;
@@ -1022,7 +1031,7 @@ function select(record) {
  * @returns {string}
  */
 function defaultName(kind) {
-  const names = new Set([...(book?.rows.values() || [])].map(r => r.name));
+  const names = new Set([...(book?.rows.values() || []), ...(book?.global.values() || [])].map(r => r.name));
   let n = 1;
   while (names.has(kind + " " + n)) n++;
   return kind + " " + n;
@@ -1076,6 +1085,7 @@ function resetDrawing() {
   }
   activeDraw = null;
   state.workspaceDrawingKind = null;
+  state.planningSketch = false;
   el("wsDrawingTools").hidden = true;
   overlay();
 }
@@ -1087,7 +1097,8 @@ function resetDrawing() {
  * @param {string} [name]
  * @param {string} [featureFolderId]
  */
-function start(kind, folder = "", name = defaultName(kind), featureFolderId = "", direct = false, section = "") {
+function start(kind, folder = "", name, featureFolderId = "", direct = false, section = "") {
+  name ??= defaultName(!direct && kind === "Volume" ? "Area" : kind);
   if (!state.map || !book) return;
   el("workspaceDrawMenu").open = false;
   if (kind === "Point") {
@@ -1101,6 +1112,7 @@ function start(kind, folder = "", name = defaultName(kind), featureFolderId = ""
   }
   activeDraw = { kind, folder, name, source: book, featureFolderId, direct, section, points: [] };
   state.workspaceDrawingKind = kind;
+  state.planningSketch = !direct && (kind === "Line" || kind === "Volume");
   el("wsDrawingTools").hidden = false;
   const hint = kind === "Line" ? "Click the start point, then click the end point." :
     kind === "Point" ? "Click to add points, then select Save to Planning." : "Click to place corners. Double-click the last one to finish.";
@@ -1136,7 +1148,7 @@ function showPointDraft(draw) {
     el("wsLayerResult").textContent = "";
     el("wsVolumeFootprint").hidden = true;
     metrics.replaceChildren();
-    const finish = global => {
+    const finish = () => {
       if (activeDraw !== draw) return;
       const record = { ...points[0], name: input.value.trim() || name };
       if (points.length > 1) {
@@ -1144,15 +1156,9 @@ function showPointDraft(draw) {
         record.members = points.slice();
       }
       finishDrawing(record);
-      if (global) moveFile(record, null, true);
-      else chooseFeatureFolder(record);
+      chooseFeatureFolder(record);
     };
-    const saveGlobal = button("Save to Global", () => finish(true), "ws-link");
-    el("wsInfoAction").replaceChildren();
-    if (draw.section !== "planning") el("wsInfoAction").append(saveGlobal);
-    if (draw.section !== "global") {
-      el("wsInfoAction").prepend(button("Save to Planning", () => finish(false), "ws-link"));
-    }
+    el("wsInfoAction").replaceChildren(button("Save to Planning", finish, "ws-link"));
   }
   const point = points.at(-1);
   const label = document.createElement("dt");
@@ -1163,7 +1169,7 @@ function showPointDraft(draw) {
   metrics.scrollTop = metrics.scrollHeight;
 }
 
-function fileRoi(global = false) {
+function fileRoi() {
   if (!book) return;
   const control = el("wsFileRoi");
   const data = state.activeToolSaveData || {};
@@ -1190,8 +1196,7 @@ function fileRoi(global = false) {
   if (legacy) book.legacy.set(id, record);
   else if (!book.rows.has(id)) book.drafts.set(id, record);
   select(record);
-  if (global) moveFile(record, null, true);
-  else chooseFeatureFolder(record);
+  chooseFeatureFolder(record);
 }
 
 /**
@@ -1221,8 +1226,7 @@ export function initWorkspace() {
   });
   el("wsAddLayer").onclick = () => drawInFeatureFolder(layersFolder);
   el("wsCreateLayer").onclick = () => drawInFeatureFolder();
-  el("wsFileRoi").onclick = () => fileRoi();
-  el("wsGlobalRoi").onclick = () => fileRoi(true);
+  el("wsFileRoi").onclick = fileRoi;
   document.addEventListener("workspace-move", ({ detail }) => {
     if (!book) return;
     const { kind, file, metadata, name } = detail;

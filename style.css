@@ -2839,10 +2839,27 @@ body {
 #panel-features [hidden], #wsFileDialog [hidden], #wsInfo [hidden] { display: none !important; }
 .ws-draw-menu { position: relative; z-index: 12; }
 #flyoutPanel:not(:has(#panel-features.active)) .ws-draw-menu { display: none; }
-.ws-draw-menu summary, .ws-dialog .ws-primary, #wsInfo .ws-primary { border: 0; background: #6331bf; color: white; border-radius: 8px; padding: 8px 13px; font-weight: 650; cursor: pointer; }
+.ws-dialog .ws-primary, #wsInfo .ws-primary { border: 0; background: #6331bf; color: white; border-radius: 8px; padding: 8px 13px; font-weight: 650; cursor: pointer; }
 .ws-draw-menu summary { list-style: none; font-size: 12px; white-space: nowrap; }
-.ws-draw-menu summary.ws-draw-trigger { display: flex; align-items: center; gap: 5px; padding: 5px 9px; }
-.ws-draw-menu summary.ws-draw-trigger:hover { background: #5226a8; }
+.ws-draw-menu summary.ws-draw-trigger {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 9px;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  color: #1e293b;
+  background: white;
+  font-weight: 650;
+  cursor: pointer;
+}
+.ws-draw-menu summary.ws-draw-trigger:hover,
+.ws-draw-menu[open] summary.ws-draw-trigger {
+  color: white;
+  background: var(--purple-primary);
+  border-color: var(--purple-primary);
+}
+.ws-draw-menu summary.ws-draw-trigger:focus-visible { outline: 2px solid var(--purple-primary); outline-offset: 2px; }
 #wsFolderDrawChoices { margin-bottom: 12px; }
 #wsFileRoi { align-self: flex-start; margin-bottom: 8px; }
 .ws-menu-items { position: absolute; right: 0; top: calc(100% + 5px); width: 150px; padding: 5px; border-radius: 10px; background: white; border: 1px solid #e1ddea; box-shadow: 0 6px 20px #32224c24; }
@@ -2908,7 +2925,7 @@ body {
   color: #583498; font-weight: 600; font-family: inherit; font-size: 18px; line-height: 1; cursor: pointer;
 }
 .ws-expand-icon { border-color: transparent; color: #695f76; }
-.ws-add-icon:hover, .ws-expand-icon:hover, .ws-draw-menu summary:hover { background: #f4effb; }
+.ws-add-icon:hover, .ws-expand-icon:hover { background: #f4effb; }
 .ws-disclosure { display: flex; align-items: center; gap: 8px; flex: 1; border: 0; padding: 4px 0; background: none; color: inherit; font: inherit; font-size: 13px; font-weight: 650; cursor: pointer; }
 .ws-chevron { display: inline-block; width: 7px; height: 7px; border: solid currentColor; border-width: 0 1.6px 1.6px 0; transform: rotate(-45deg); }
 [aria-expanded="true"] > .ws-chevron { transform: rotate(45deg); }
@@ -2945,7 +2962,7 @@ body {
   font: 600 14px/1.3 Inter, sans-serif !important;
 }
 #panel-features .ws-card > .ws-card-header h3 {
-  font: 700 13px/1.3 "Plus Jakarta Sans", "Inter", sans-serif !important;
+  font: 700 14px/1.3 "Plus Jakarta Sans", "Inter", sans-serif !important;
   text-transform: uppercase;
 }
 #wsMetrics { max-height: 32vh; overflow-y: auto; }
@@ -2955,9 +2972,10 @@ body {
 #panel-features :is(.ws-layer, .ws-file-layer) {
   display: flex;
   align-items: center;
-  min-height: 34px;
+  min-height: 28px;
   gap: 10px;
-  padding: 4px 2px;
+  padding: 1px 2px;
+  box-sizing: border-box;
   font: inherit;
   letter-spacing: .01em;
 }
@@ -2975,19 +2993,38 @@ body {
 #panel-features .ui-toggle input:focus-visible + span { outline: 2px solid #5e19ea; outline-offset: 2px; }
 #panel-features .folder-header > span { min-width: 0; overflow-wrap: anywhere; }
 
-#panel-features .ws-subfolder + .ws-subfolder { border-top: 1px solid var(--panel-border); margin-top: 4px; padding-top: 4px; }
 #panel-features .ws-subfolder h3 { display: flex; align-items: center; gap: 6px; text-transform: none; }
 .ws-glyph { width: 18px; height: 18px; flex: 0 0 18px; color: #6633be; }
 #wsInfoAction { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 12px; }
 #wsGlobalStatus:empty { display: none; }
 #wsGlobalStatus { font: 12px/1.4 Inter, sans-serif; color: #596579; }
-#wsGlobalFolder + #wsGlobalStatus + .ws-subfolder { border-top: 1px solid var(--panel-border); margin-top: 4px; padding-top: 4px; }
-#wsInfoAction:has(> button:nth-child(3)) { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+#panel-features .folder-header :is(h3, span) { font-size: 13px !important; }
+#panel-features :is(.ws-layer-name, .ws-pick, .item-title) {
+  font-size: 12px !important;
+  font-weight: 400 !important;
+}
+
+/* Align Workbench filenames with Planning while retaining the dedicated tool layouts. */
+#panel-features .folder-content {
+  margin-left: 0 !important;
+  padding-left: 0 !important;
+  border-left: none !important;
+  gap: 0;
+}
+#panel-features .saved-report-item {
+  min-height: 28px !important;
+  padding: 1px 2px !important;
+  margin: 0 !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+}
+#panel-features .saved-report-item .ws-glyph { order: 1; }
+#panel-features .ws-global-note { margin: 0 2px 6px; font: 400 12px/1.5 Inter, sans-serif; color: #475569; }
 #wsInfoAction:has(> button:first-child:nth-last-child(2)) {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
-#wsInfo #wsInfoAction > button, #wsGlobalRoi, #wsFileRoi {
+#wsInfo #wsInfoAction > button, #wsFileRoi {
   min-height: 34px;
   padding: 6px 4px;
   border: 1px solid #cbd5e1;
@@ -2997,7 +3034,7 @@ body {
   font: 600 12px/1.3 "Plus Jakarta Sans", Inter, sans-serif;
   cursor: pointer;
 }
-#wsInfo #wsInfoAction > button:enabled:hover, #wsGlobalRoi:enabled:hover, #wsFileRoi:enabled:hover {
+#wsInfo #wsInfoAction > button:enabled:hover, #wsFileRoi:enabled:hover {
   background: #5e19ea;
   border-color: #5e19ea;
   color: white;
@@ -3015,8 +3052,20 @@ body {
 }
 #wsVolumeFootprint figcaption { margin-bottom: 3px; color: #625b72; font-size: 11px; font-weight: 600; }
 #wsVolumeFootprint svg { display: block; width: 100%; height: 112px; }
+#wsVolumeFootprint polyline { fill: none; stroke: #6633be; stroke-width: 3; stroke-linecap: round; }
+.ws-shape-preview {
+  display: inline-grid;
+  place-items: center;
+  flex: 0 0 26px;
+  height: 26px;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.ws-shape-preview:hover, .ws-shape-preview:focus-visible { background: #ede9fe; }
 #wsVolumeFootprint polygon { fill: #e6d7fc; stroke: #6633be; stroke-width: 1.8; stroke-linejoin: round; }
-#wsCustomFolders .ws-subfolder { border-top: 1px solid var(--panel-border); margin-top: 4px; padding-top: 4px; }
 #wsCustomFolders h3 > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ws-folder-edit-actions { display: flex; flex: 0 0 auto; gap: 4px; align-items: center; }
 #wsCustomFolders h3 { min-width: 0; }

@@ -350,6 +350,7 @@ export function updateElevationProfile(isPreview = false) {
   const dy = state.measureEndCoord.y - state.measureStartCoord.y;
   const totalDist = Math.sqrt(dx * dx + dy * dy);
   const liveWorkbench = isPreview && state.workspaceDrawingKind === "Line";
+  if (state.planningSketch && isPreview) return;
   if (totalDist < 1 && !liveWorkbench) return;
 
   // Use one sample until the user moves away from the start point.
@@ -424,6 +425,14 @@ export function updateElevationProfile(isPreview = false) {
     return acc + Math.sqrt(dX * dX + dY * dY + dZ * dZ);
   }, 0);
 
+  const profile = { totalDist, elevChange, surfDist, distances, elevations, currentProfileData: state.currentProfileData };
+  if (state.planningSketch) {
+    clearTimeout(elevationProfileDebounceTimer);
+    state.activeToolSaveData = profile;
+    document.dispatchEvent(new CustomEvent("workspace-finished", { detail: "Line", cancelable: true }));
+    return;
+  }
+
   const profHoriz = document.getElementById("profileHoriz");
   const profVert = document.getElementById("profileVert");
   const prof3D = document.getElementById("profile3D");
@@ -438,7 +447,6 @@ export function updateElevationProfile(isPreview = false) {
   if (panelProfVert) panelProfVert.textContent = elevChange.toFixed(2);
   if (panelProf3D) panelProf3D.textContent = surfDist.toFixed(2);
 
-  const profile = { totalDist, elevChange, surfDist, distances, elevations, currentProfileData: state.currentProfileData };
   const livePanelOpen = liveWorkbench && state.activeInfoTool === "PROFILE" &&
     !document.getElementById("unifiedInfoPanel").classList.contains("hidden");
   if (livePanelOpen) state.activeToolSaveData = profile;

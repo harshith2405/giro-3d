@@ -285,7 +285,6 @@ export function showUnifiedInfoPanel(toolType, headerText, data, isSavedView = f
   }
 
   document.getElementById("wsInfo")?.classList.toggle("hidden", toolType !== "WORKSPACE");
-  document.getElementById("wsGlobalRoi").classList.toggle("hidden", toolType !== "BOX_ROI" && toolType !== "POLY_ROI");
   const workbenchRoi = document.getElementById("wsFileRoi");
   workbenchRoi?.classList.toggle("hidden", toolType !== "BOX_ROI" && toolType !== "POLY_ROI");
   if (workbenchRoi) {
